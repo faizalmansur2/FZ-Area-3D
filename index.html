@@ -141,11 +141,14 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
   <div class="sec" id="objSec">
     <div class="step"><i>3</i>Export OBJ <span style="font-weight:400;color:var(--mute);font-size:13px">(optional)</span></div>
     <p class="hint" style="margin-top:0">A massing model of the buildings from OpenStreetMap (outlines, heights, roof shapes, building parts) on real terrain, cut to your area. No token and no 3D load used.</p>
-    <div class="grid2" style="margin-top:8px">
-      <label><span>Height if unknown (m)</span><input type="number" id="objDefH" min="2" max="100" step="1" value="6" inputmode="numeric"></label>
+    <span class="lbl" style="margin-top:8px">Height for buildings with no height in the map data</span>
+    <div class="grid3">
+      <label><span>Factory / warehouse (m)</span><input type="number" id="objFacH" min="2" max="100" step="1" value="8" inputmode="numeric"></label>
+      <label><span>Other buildings (m)</span><input type="number" id="objDefH" min="2" max="100" step="1" value="6" inputmode="numeric"></label>
       <label><span>Base plate (m, 0 = none)</span><input type="number" id="objBase" min="0" max="50" step="0.5" value="2" inputmode="decimal"></label>
     </div>
-    <label class="chk"><input type="checkbox" id="objGuess" checked> Guess height from building type (factory 8 m, house 6 m, shop 10 m…)</label>
+    <label class="chk"><input type="checkbox" id="objGuess"> Use typical heights for other types instead (house 6, shop 10, office 12, apartment 18 m…)</label>
+    <p class="hint">Buildings with a mapped height or floor count always keep their real height. Base plate 0 = no ground slab at all (buildings only).</p>
     <label class="chk"><input type="checkbox" id="objRoofGuess" checked> Guess roofs when not mapped (factory: gabled 10°, house: hipped 25°). Mapped roof shapes are always used.</label>
     <label class="chk"><input type="checkbox" id="objTerrain" checked> Real terrain (ground height from open elevation data, about 30 m detail)</label>
     <span class="lbl" style="margin-top:8px">Up direction</span>
@@ -834,9 +837,9 @@ $('bShot').addEventListener('click', () => {
 // ---------- STEP 3: OBJ export from OpenStreetMap buildings ----------
 let objLayer = null;
 const objCfg = { up: store.get('fzA3d.up') || 'z' };
-try { const o = JSON.parse(store.get('fzA3d.obj') || '{}'); if (o.h) $('objDefH').value = o.h; if (o.b != null) $('objBase').value = o.b; if (o.g === false) $('objGuess').checked = false; if (o.rg === false) $('objRoofGuess').checked = false; if (o.t === false) $('objTerrain').checked = false; } catch (e) {}
-const saveObjCfg = () => store.set('fzA3d.obj', JSON.stringify({ h: +$('objDefH').value, b: +$('objBase').value, g: $('objGuess').checked, rg: $('objRoofGuess').checked, t: $('objTerrain').checked }));
-for (const id of ['objDefH', 'objBase', 'objGuess', 'objRoofGuess', 'objTerrain']) $(id).addEventListener('change', saveObjCfg);
+try { const o = JSON.parse(store.get('fzA3d.obj') || '{}'); if (o.h) $('objDefH').value = o.h; if (o.f) $('objFacH').value = o.f; if (o.b != null) $('objBase').value = o.b; $('objGuess').checked = o.g === true; if (o.rg === false) $('objRoofGuess').checked = false; if (o.t === false) $('objTerrain').checked = false; } catch (e) {}
+const saveObjCfg = () => store.set('fzA3d.obj', JSON.stringify({ h: +$('objDefH').value, f: +$('objFacH').value, b: +$('objBase').value, g: $('objGuess').checked, rg: $('objRoofGuess').checked, t: $('objTerrain').checked }));
+for (const id of ['objDefH', 'objFacH', 'objBase', 'objGuess', 'objRoofGuess', 'objTerrain']) $(id).addEventListener('change', saveObjCfg);
 seg('upSeg', objCfg.up, v => { objCfg.up = v; store.set('fzA3d.up', v); });
 const objMsg = (t, err) => { $('objStatus').textContent = t; $('objStatus').style.color = err ? '#ff8f7a' : ''; };
 
@@ -893,11 +896,12 @@ function parseLen(v){
   const ft = t.match(/^([\d.]+)\s*(ft|')/); if (ft) return +ft[1] * 0.3048;
   const m = t.match(/^([\d.]+)/); return m ? +m[1] : NaN;
 }
-function heightOf(tags, defH, guess){
+const factoryTypes = new Set(['industrial', 'warehouse', 'manufacture', 'factory', 'hangar', 'storage_tank', 'storage']);
+function heightOf(tags, defH, guess, facH){
   let h = parseLen(tags.height);
   let src = 'real';
   if (!(h > 0)) { const lv = parseLen(tags['building:levels']); if (lv > 0) { h = lv * 3.2 + (tags['roof:levels'] ? parseLen(tags['roof:levels']) * 2 : 0); src = 'levels'; } }
-  if (!(h > 0)) { h = (guess && typeH[tags.building]) || defH; src = 'guess'; }
+  if (!(h > 0)) { h = factoryTypes.has(tags.building) ? facH : (guess && typeH[tags.building]) || defH; src = 'guess'; }
   let z0 = parseLen(tags.min_height);
   if (!(z0 >= 0)) { const ml = parseLen(tags['building:min_level']); z0 = ml > 0 ? ml * 3.2 : 0; }
   if (z0 >= h) z0 = 0;
@@ -1196,7 +1200,7 @@ $('bObj').addEventListener('click', async () => {
     const lats = ll.map(p => p[0]), lngs = ll.map(p => p[1]);
     const box = [Math.min(...lats), Math.min(...lngs), Math.max(...lats), Math.max(...lngs)];
     const bb = box.map(v => v.toFixed(6)).join(',');
-    const defH = clampN($('objDefH').value, 2, 100, 6), guess = $('objGuess').checked, guessRoof = $('objRoofGuess').checked;
+    const facH = clampN($('objFacH').value, 2, 100, 8), defH = clampN($('objDefH').value, 2, 100, 6), guess = $('objGuess').checked, guessRoof = $('objRoofGuess').checked;
     const baseT = clampN($('objBase').value, 0, 50, 2), useTerrain = $('objTerrain').checked;
 
     const osmP = overpass(`[out:json][timeout:60];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb});way["building:part"](${bb});relation["building:part"]["type"="multipolygon"](${bb}););out geom;`, objMsg);
@@ -1228,14 +1232,14 @@ $('bObj').addEventListener('click', async () => {
     const o = new ObjOut(objCfg.up);
     const size = 2 * halfSize();
     let tr = null;
-    if (baseT > 0 || elev) tr = terrainSolid(o, clip, rel, Math.max(baseT, 0.5), size);
+    if (baseT > 0) tr = terrainSolid(o, clip, rel, baseT, size); // 0 = buildings only
     let n = 0, hReal = 0, hLev = 0, hGuess = 0, rMap = 0, rGuess = 0, nParts = 0;
     const preview = [];
     for (const item of [...blds.filter(b => !hasParts.has(b)), ...parts]) {
       const owner = partOwner.get(item);
       if (item.tags['building:part'] && !owner && !item.tags.building) {} // stand-alone part: still draw
       const typeTag = item.tags.building || (owner && owner.tags.building) || 'yes';
-      const hz = heightOf(Object.assign({ building: typeTag }, item.tags), defH, guess);
+      const hz = heightOf(Object.assign({ building: typeTag }, item.tags), defH, guess, facH);
       const outerC = clipConvex(item.rg.outer, clip);
       if (outerC.length < 3 || Math.abs(area2(outerC)) < 0.5) continue;
       const holesC = item.rg.holes.map(h => clipConvex(h, clip)).filter(h => h.length >= 3);
@@ -1251,7 +1255,8 @@ $('bObj').addEventListener('click', async () => {
       }
     }
     if (!n) { objMsg('No buildings are mapped in OpenStreetMap inside this area. Try a bigger area or another place.', true); return; }
-    if (tr) terrainNote = elev ? `terrain ${Math.round(tr.zMin)} to +${Math.round(tr.zMax)} m around the centre` : terrainNote;
+    if (tr) terrainNote = elev ? `terrain ${Math.round(tr.zMin)} to +${Math.round(tr.zMax)} m around the centre` : 'flat base plate';
+    else terrainNote = (elev ? 'buildings placed on real ground levels' : 'flat ground') + ', no base plate';
 
     if (objLayer) map.removeLayer(objLayer);
     objLayer = L.layerGroup(preview.map(([ou, ho]) => L.polygon([ou.map(toLL), ...ho.map(h => h.map(toLL))], { renderer: L.canvas(), color: '#1a1d22', weight: 1, fillColor: '#ff5a36', fillOpacity: 0.55, interactive: false }))).addTo(map);
