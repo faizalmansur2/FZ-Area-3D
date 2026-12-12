@@ -78,6 +78,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
 #keyStatus:empty{display:none}
 #keyStatus.ok{border-color:#2f9e6a;color:#8fe0b8}#keyStatus.bad{border-color:#c0503a;color:#ff9c88}#keyStatus.wait{color:var(--mute)}
 #keyStatus button{margin-left:6px}
+.chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--mute);margin-top:8px;cursor:pointer}.chk input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--acc);flex:none}
 .link{background:none;border:0;padding:0;color:var(--acc2);cursor:pointer;font-size:12px;text-decoration:underline}
 #foot{font-size:12px;color:var(--mute);padding:10px 16px 14px;border-top:1px solid var(--line)}
 @media (max-width:700px){
@@ -134,6 +135,24 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
       <div><small>Size</small><b id="sSize">–</b></div>
       <div><small>Ground elev.</small><b id="sElev">–</b></div>
     </div>
+  </div>
+
+  <!-- STEP 3: OBJ export (OpenStreetMap) -->
+  <div class="sec" id="objSec">
+    <div class="step"><i>3</i>Export OBJ <span style="font-weight:400;color:var(--mute);font-size:13px">(optional)</span></div>
+    <p class="hint" style="margin-top:0">A simple block model of the buildings from OpenStreetMap, cut to your area. No token and no 3D load used.</p>
+    <div class="grid2" style="margin-top:8px">
+      <label><span>Height if unknown (m)</span><input type="number" id="objDefH" min="2" max="100" step="1" value="6" inputmode="numeric"></label>
+      <label><span>Base plate (m, 0 = none)</span><input type="number" id="objBase" min="0" max="50" step="0.5" value="2" inputmode="decimal"></label>
+    </div>
+    <label class="chk"><input type="checkbox" id="objGuess" checked> Guess height from building type (factory 8 m, house 6 m, shop 10 m…)</label>
+    <span class="lbl" style="margin-top:8px">Up direction</span>
+    <div class="seg" id="upSeg">
+      <button type="button" data-v="z" aria-pressed="true">Z-up (CAD, slicers)</button>
+      <button type="button" data-v="y" aria-pressed="false">Y-up (Blender, 3D apps)</button>
+    </div>
+    <button class="btn big" id="bObj" style="margin-top:10px">Download OBJ</button>
+    <div id="objStatus" class="hint" role="status" aria-live="polite"></div>
   </div>
 
   <!-- key / source -->
@@ -332,6 +351,7 @@ function drawPlan(fit){
   if (fit) map.fitBounds(shapeLayer.getBounds(), fitPad());
 }
 function setCentre(lat, lng, label, fit){
+  if (objLayer) { map.removeLayer(objLayer); objLayer = null; }
   st.lat = lat; st.lng = lng; st.label = label || '';
   drawPlan(fit);
   setStatus((label ? label + ' · ' : '') + lat.toFixed(5) + ', ' + lng.toFixed(5));
@@ -427,6 +447,7 @@ function syncShapeUI(){
 }
 function refresh(refit){
   writeUrl();
+  if (objLayer) { map.removeLayer(objLayer); objLayer = null; }
   if (st.mode === '3d') { applyArea3D(); if (refit) fly(false); }
   else drawPlan(refit);
 }
@@ -728,6 +749,178 @@ $('bShot').addEventListener('click', () => {
   a.href = scene.canvas.toDataURL('image/png');
   a.download = 'FZ Area 3D ' + (st.lat != null ? st.lat.toFixed(4) + '_' + st.lng.toFixed(4) : 'view') + '.png';
   document.body.appendChild(a); a.click(); a.remove();
+});
+
+// ---------- STEP 3: OBJ export from OpenStreetMap buildings ----------
+let objLayer = null;
+const objCfg = { up: store.get('fzA3d.up') || 'z' };
+try { const o = JSON.parse(store.get('fzA3d.obj') || '{}'); if (o.h) $('objDefH').value = o.h; if (o.b != null) $('objBase').value = o.b; if (o.g === false) $('objGuess').checked = false; } catch (e) {}
+const saveObjCfg = () => store.set('fzA3d.obj', JSON.stringify({ h: +$('objDefH').value, b: +$('objBase').value, g: $('objGuess').checked }));
+for (const id of ['objDefH', 'objBase', 'objGuess']) $(id).addEventListener('change', saveObjCfg);
+seg('upSeg', objCfg.up, v => { objCfg.up = v; store.set('fzA3d.up', v); });
+const objMsg = (t, err) => { $('objStatus').textContent = t; $('objStatus').style.color = err ? '#ff8f7a' : ''; };
+
+function loadScript(src, globalName){
+  if (window[globalName]) return Promise.resolve(window[globalName]);
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script'); sc.src = src;
+    sc.onload = () => res(window[globalName]); sc.onerror = () => rej(new Error('load failed: ' + src));
+    document.head.appendChild(sc);
+  });
+}
+async function overpass(query){
+  const eps = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  const errs = [];
+  for (const ep of eps) {
+    try {
+      const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) { errs.push(ep.split('/')[2] + ': ' + (e.message || 'blocked')); }
+  }
+  throw new Error(errs.join(' · '));
+}
+// typical heights in metres when OpenStreetMap has no height or floor count
+const typeH = {
+  industrial: 8, warehouse: 8, manufacture: 8, factory: 8, hangar: 10, storage_tank: 8,
+  house: 6, detached: 6, semidetached_house: 6, terrace: 6, residential: 6, bungalow: 4,
+  apartments: 18, dormitory: 12, hotel: 15,
+  commercial: 10, retail: 8, office: 12, supermarket: 8, kiosk: 3,
+  school: 10, university: 12, college: 10, hospital: 15, public: 10, government: 10, civic: 10,
+  mosque: 12, church: 12, temple: 8, religious: 10,
+  garage: 3, garages: 3, shed: 3, carport: 3, hut: 3, roof: 4, toilets: 3, service: 4, container: 3
+};
+function parseLen(v){
+  if (v == null) return NaN;
+  const t = String(v).trim().toLowerCase().replace(',', '.');
+  const ft = t.match(/^([\d.]+)\s*(ft|')/); if (ft) return +ft[1] * 0.3048;
+  const m = t.match(/^([\d.]+)/); return m ? +m[1] : NaN;
+}
+function heightOf(tags, defH, guess){
+  let h = parseLen(tags.height);
+  let src = 'real';
+  if (!(h > 0)) { const lv = parseLen(tags['building:levels']); if (lv > 0) { h = lv * 3.2 + (tags['roof:levels'] ? parseLen(tags['roof:levels']) * 2 : 0); src = 'levels'; } }
+  if (!(h > 0)) { h = (guess && typeH[tags.building]) || defH; src = 'guess'; }
+  let z0 = parseLen(tags.min_height);
+  if (!(z0 >= 0)) { const ml = parseLen(tags['building:min_level']); z0 = ml > 0 ? ml * 3.2 : 0; }
+  if (z0 >= h) z0 = 0;
+  return { h, z0, src };
+}
+const area2 = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+function clipConvex(subject, clip){ // Sutherland–Hodgman, clip polygon is convex and CCW
+  let out = subject;
+  for (let i = 0, n = clip.length; i < n && out.length; i++) {
+    const a = clip[i], b = clip[(i + 1) % n], inp = out; out = [];
+    const side = p => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    for (let j = 0, m = inp.length; j < m; j++) {
+      const p = inp[j], q = inp[(j + 1) % m], sp = side(p), sq = side(q);
+      if (sp >= 0) out.push(p);
+      if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); out.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]); }
+    }
+  }
+  return out;
+}
+function toENU(lat, lon){
+  return [(lon - st.lng) * Math.PI / 180 * R * Math.cos(st.lat * Math.PI / 180), (lat - st.lat) * Math.PI / 180 * R];
+}
+function ringsFromElement(el){
+  const closed = g => g && g.length >= 4 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
+  const conv = g => g.slice(0, -1).map(p => toENU(p.lat, p.lon));
+  if (el.type === 'way') return closed(el.geometry) ? [{ outer: conv(el.geometry), holes: [] }] : [];
+  const outers = [], inners = [];
+  for (const m of el.members || []) {
+    if (m.type !== 'way' || !closed(m.geometry)) continue;
+    (m.role === 'inner' ? inners : outers).push(conv(m.geometry));
+  }
+  const inside = (pt, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const a = ring[i], b = ring[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  return outers.map(o => ({ outer: o, holes: inners.filter(h => inside(h[0], o)) }));
+}
+
+function makeObj(parts, basePoly, baseT, up){
+  const V = [], F = [];
+  const lines = [];
+  const vert = (x, y, z) => { V.push(up === 'y' ? [x, z, -y] : [x, y, z]); return V.length; };
+  function prism(name, outer, holes, z0, z1){
+    if (Math.abs(area2(outer)) < 0.5) return false;
+    if (area2(outer) < 0) outer = outer.slice().reverse();
+    holes = holes.filter(h => h.length >= 3 && Math.abs(area2(h)) >= 0.2).map(h => area2(h) > 0 ? h.slice().reverse() : h);
+    const rings = [outer, ...holes];
+    const flat = [], holeIdx = [], startB = [], startT = [];
+    let count = 0;
+    for (const r of rings) { if (count) holeIdx.push(count); for (const p of r) flat.push(p[0], p[1]); count += r.length; }
+    const tris = window.earcut(flat, holeIdx.length ? holeIdx : null, 2);
+    const fl = [];
+    fl.push('o ' + name);
+    for (const r of rings) { startB.push(V.length + 1); for (const p of r) vert(p[0], p[1], z0); }
+    for (const r of rings) { startT.push(V.length + 1); for (const p of r) vert(p[0], p[1], z1); }
+    const b0 = startB[0], t0 = startT[0];
+    for (let i = 0; i < tris.length; i += 3) {
+      let a = tris[i], b = tris[i + 1], c = tris[i + 2];
+      const A = [flat[a*2], flat[a*2+1]], Bp = [flat[b*2], flat[b*2+1]], Cp = [flat[c*2], flat[c*2+1]];
+      if ((Bp[0]-A[0])*(Cp[1]-A[1]) - (Bp[1]-A[1])*(Cp[0]-A[0]) < 0) { const t = b; b = c; c = t; }
+      fl.push(`f ${t0+a} ${t0+b} ${t0+c}`, `f ${b0+a} ${b0+c} ${b0+b}`);
+    }
+    rings.forEach((r, k) => {
+      const sb = startB[k], stt = startT[k], n = r.length;
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; fl.push(`f ${sb+i} ${sb+j} ${stt+j}`, `f ${sb+i} ${stt+j} ${stt+i}`); }
+    });
+    F.push(fl.join('\n'));
+    return true;
+  }
+  let n = 0;
+  if (baseT > 0) prism('base_plate', basePoly, [], -baseT, 0);
+  for (const pt of parts) if (prism('building_' + pt.id, pt.outer, pt.holes, pt.z0, pt.h)) n++;
+  lines.push('# FZ Area 3D - building massing model');
+  lines.push('# Building data © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)');
+  lines.push(`# Origin (0,0,0) = lat ${st.lat.toFixed(6)}, lng ${st.lng.toFixed(6)}; units metres; ${up === 'y' ? 'Y-up, X east, -Z north' : 'Z-up, X east, Y north'}; ground assumed flat`);
+  lines.push(`# Area: ${st.shape === 'circle' ? 'circle radius ' + st.r + ' m' : 'rectangle ' + st.w + ' x ' + st.l + ' m, rotated ' + st.rot + ' deg'}; ${n} buildings`);
+  lines.push(V.map(v => `v ${v[0].toFixed(3)} ${v[1].toFixed(3)} ${v[2].toFixed(3)}`).join('\n'));
+  lines.push(F.join('\n'));
+  return { text: lines.join('\n') + '\n', n };
+}
+
+$('bObj').addEventListener('click', async () => {
+  if (st.lat == null) { objMsg('First search a place or tap the map to set the area.', true); return; }
+  const btn = $('bObj'); btn.disabled = true;
+  try {
+    objMsg('Loading triangulation helper…');
+    await loadScript('https://cdn.jsdelivr.net/npm/earcut@2.2.4/dist/earcut.min.js', 'earcut');
+    const ll = llPoints();
+    const lats = ll.map(p => p[0]), lngs = ll.map(p => p[1]);
+    const bb = [Math.min(...lats), Math.min(...lngs), Math.max(...lats), Math.max(...lngs)].map(v => v.toFixed(6)).join(',');
+    objMsg('Downloading buildings from OpenStreetMap… (large areas can take 10–30 s)');
+    const js = await overpass(`[out:json][timeout:90];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb}););out geom;`);
+    const clip = enuPoints();
+    const defH = clampN($('objDefH').value, 2, 100, 6), guess = $('objGuess').checked, baseT = clampN($('objBase').value, 0, 50, 2);
+    const parts = []; let real = 0, lev = 0, gss = 0;
+    for (const el of js.elements || []) {
+      const tags = el.tags || {};
+      const hz = heightOf(tags, defH, guess);
+      for (const rg of ringsFromElement(el)) {
+        const outer = clipConvex(rg.outer, clip);
+        if (outer.length < 3 || Math.abs(area2(outer)) < 0.5) continue;
+        const holes = rg.holes.map(h => clipConvex(h, clip));
+        parts.push({ id: el.type[0] + el.id, outer, holes, h: hz.h, z0: hz.z0 });
+        hz.src === 'real' ? real++ : hz.src === 'levels' ? lev++ : gss++;
+      }
+    }
+    if (!parts.length) { objMsg('No buildings are mapped in OpenStreetMap inside this area. Try a bigger area or another place.', true); return; }
+    // preview footprints on the 2D map
+    if (objLayer) map.removeLayer(objLayer);
+    const toLL = ([x, y]) => [st.lat + y / R * 180 / Math.PI, st.lng + x / (R * Math.cos(st.lat * Math.PI / 180)) * 180 / Math.PI];
+    objLayer = L.layerGroup(parts.map(pt => L.polygon([pt.outer.map(toLL), ...pt.holes.map(h => h.map(toLL))], { renderer: L.canvas(), color: '#1a1d22', weight: 1, fillColor: '#ff5a36', fillOpacity: 0.55, interactive: false }))).addTo(map);
+    const { text, n } = makeObj(parts, clip, baseT, objCfg.up);
+    const blob = new Blob([text], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `FZ Area 3D OSM ${st.shape === 'circle' ? 'r' + st.r : st.w + 'x' + st.l}m ${st.lat.toFixed(4)}_${st.lng.toFixed(4)}.obj`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    objMsg(`Downloaded ${n} buildings (${(blob.size / 1048576).toFixed(1)} MB). Heights: ${real} real, ${lev} from floor count, ${gss} guessed. Buildings shown in orange on the map. Units are metres; scale in your slicer (e.g. 0.1% = 1:1000).`);
+  } catch (e) {
+    console.error(e);
+    objMsg('Export failed (' + (e.message || 'error') + '). The OpenStreetMap server may be busy; try again in a minute or with a smaller area.', true);
+  } finally { btn.disabled = false; }
 });
 
 // ---------- link ----------
