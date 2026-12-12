@@ -74,6 +74,10 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
 .tools .btn{padding:0 6px;font-size:14px}
 .bar{height:6px;background:#0f1114;border-radius:3px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc);width:0}
 #uText{font-size:13px}
+#keyStatus{margin-top:8px;padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.4;background:#0f1114;border:1px solid var(--line)}
+#keyStatus:empty{display:none}
+#keyStatus.ok{border-color:#2f9e6a;color:#8fe0b8}#keyStatus.bad{border-color:#c0503a;color:#ff9c88}#keyStatus.wait{color:var(--mute)}
+#keyStatus button{margin-left:6px}
 .link{background:none;border:0;padding:0;color:var(--acc2);cursor:pointer;font-size:12px;text-decoration:underline}
 #foot{font-size:12px;color:var(--mute);padding:10px 16px 14px;border-top:1px solid var(--line)}
 @media (max-width:700px){
@@ -144,6 +148,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
       <input type="password" id="apiKey" class="grow" autocomplete="off">
       <button class="btn" id="saveKey">Save</button>
     </div>
+    <div id="keyStatus" role="status" aria-live="polite"></div>
     <p class="hint" id="keyHint"></p>
   </div>
 
@@ -187,7 +192,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
     <p class="hint">The map step is free and unlimited. Only "Build 3D" counts: 1,000 free 3D loads a month on Cesium ion or Google.</p>
   </div>
 
-  <div id="foot">Created by Faizal Mansur with AI · Map © OpenStreetMap, CARTO, Esri · 3D © Google · <button class="link" id="bLink" type="button">Copy link</button> · <button class="link" id="chgKey" type="button">Change token or key</button></div>
+  <div id="foot">Created by Faizal Mansur with AI · Map © OpenStreetMap, Esri · 3D © Google · <button class="link" id="bLink" type="button">Copy link</button> · <button class="link" id="chgKey" type="button">Change token or key</button> <span id="footKey"></span></div>
 </aside>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -287,15 +292,17 @@ L.control.zoom({ position: 'topright' }).addTo(map);
 // Base maps. CARTO and Esri also work when the page is opened as a local file
 // (OpenStreetMap's own tile servers block requests that carry no website address).
 const osmAttr = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const isFile = location.protocol === 'file:';
 const bases = {
-  'Street': L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    subdomains: 'abcd', maxZoom: 20, attribution: osmAttr + ' © <a href="https://carto.com/attributions">CARTO</a>' }),
+  'Street': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmAttr }),
+  'Street (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Map © Esri, HERE, Garmin, OpenStreetMap contributors' }),
   'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-    maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
-  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmAttr })
+    maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' })
 };
 let baseName = store.get('fzA3d.base');
-if (!bases[baseName] || (baseName === 'OpenStreetMap' && location.protocol === 'file:')) baseName = 'Street';
+if (!bases[baseName]) baseName = 'Street';
+if (isFile && baseName === 'Street') baseName = 'Street (Esri)'; // OSM blocks pages opened as a local file
 bases[baseName].addTo(map);
 L.control.layers(bases, null, { position: 'topright', collapsed: true }).addTo(map);
 map.on('baselayerchange', e => store.set('fzA3d.base', e.name));
@@ -453,7 +460,7 @@ function syncKeyUI(){
 }
 seg('provSeg', st.prov, v => {
   st.prov = v; store.set('fzA3d.prov', v);
-  dropTiles(); syncKeyUI();
+  dropTiles(); syncKeyUI(); restoreKeyStatus();
 });
 syncKeyUI();
 $('chgKey').addEventListener('click', () => { $('keySec').hidden = false; $('panel').classList.remove('min'); $('apiKey').focus(); });
@@ -462,9 +469,63 @@ $('saveKey').addEventListener('click', () => {
   if (!k) { setStatus('Paste your ' + provName() + '.', true); return; }
   if (k !== st.key) dropTiles();
   st.keys[st.prov] = k; store.set(st.prov === 'ion' ? 'fzA3d.ion' : 'fzA3d.key', k);
-  $('keySec').hidden = true;
-  setStatus('Saved. Press "Build 3D" when the area is ready.');
+  checkKey();
 });
+
+// ---------- key status check ----------
+function showKeyStatus(cls, text){
+  const el = $('keyStatus');
+  el.className = cls;
+  el.innerHTML = esc(text) + (cls === 'wait' ? '' : ' <button class="link" type="button" id="reCheck">Check again</button>');
+  const b = $('reCheck'); if (b) b.addEventListener('click', checkKey);
+  $('footKey').textContent = cls === 'ok' ? '✓ ' + (st.prov === 'ion' ? 'token' : 'key') + ' working' : cls === 'bad' ? '✗ ' + (st.prov === 'ion' ? 'token' : 'key') + ' problem' : '';
+}
+async function readErr(r){
+  try { const j = await r.json(); return (j.error && j.error.message) || j.message || ''; } catch (e) { return ''; }
+}
+async function checkKey(){
+  const k = st.key, prov = st.prov;
+  if (!k) { showKeyStatus('bad', 'No ' + provName() + ' saved yet.'); return; }
+  showKeyStatus('wait', 'Checking ' + provName() + '…');
+  let cls, msg;
+  try {
+    if (prov === 'ion') {
+      // A small address lookup: proves the token is valid without using a 3D load.
+      const r = await fetch('https://api.cesium.com/v1/geocode/search?text=Kuala%20Lumpur&access_token=' + encodeURIComponent(k));
+      if (r.ok) { cls = 'ok'; msg = '✓ Token works. Ready to Build 3D.'; }
+      else {
+        const m = await readErr(r);
+        cls = 'bad';
+        msg = r.status === 401 ? '✗ Token not accepted (' + (m || 'invalid or expired') + '). Copy it again from ion.cesium.com → Access Tokens.'
+          : r.status === 403 ? '✗ Token refused for this page (' + (m || 'forbidden') + '). Check its Allowed URLs include ' + (isFile ? 'no restriction, because a local file has no web address' : location.origin) + ', and that it has the "geocode" and "assets:read" scopes.'
+          : '✗ Cesium ion answered HTTP ' + r.status + (m ? ': ' + m : '') + '.';
+      }
+    } else {
+      // Google: the only reliable test is one 3D root request, so it counts as 1 load if the key works.
+      const r = await fetch('https://tile.googleapis.com/v1/3dtiles/root.json?key=' + encodeURIComponent(k));
+      if (r.ok) {
+        const u = useNow(); u.day++; u.mon++; saveUse(); showUse();
+        cls = 'ok'; msg = '✓ Google key works for 3D tiles (this check used 1 load).';
+      } else {
+        const m = await readErr(r);
+        cls = 'bad';
+        msg = '✗ Google refused (HTTP ' + r.status + (m ? ': ' + m : '') + ').'
+          + (/not been used|disabled|billing|not authorized|PERMISSION/i.test(m) ? ' A Maps Demo Key does not include 3D tiles; use Cesium ion (free) instead.' : '');
+      }
+    }
+  } catch (e) {
+    cls = 'bad'; msg = '✗ Could not reach ' + (prov === 'ion' ? 'Cesium ion' : 'Google') + ' (' + (e.message || 'blocked') + '). Check the internet connection or company firewall.';
+  }
+  if (prov !== st.prov || k !== st.key) return; // user switched while checking
+  store.set('fzA3d.ks.' + prov, JSON.stringify({ k: k.slice(-6), cls, msg }));
+  showKeyStatus(cls, msg);
+}
+function restoreKeyStatus(){
+  let s = null;
+  try { s = JSON.parse(store.get('fzA3d.ks.' + st.prov) || 'null'); } catch (e) {}
+  if (s && st.key && s.k === st.key.slice(-6)) showKeyStatus(s.cls, s.msg);
+  else { $('keyStatus').className = ''; $('keyStatus').textContent = ''; $('footKey').textContent = ''; }
+}
 
 // ---------- STEP 2: 3D (Cesium loads only when needed) ----------
 let C = null, viewer = null, scene = null, tileset = null, clip = null, clipOK = false, outlineEnt = null, centreEnt = null;
@@ -690,7 +751,7 @@ $('collapse').addEventListener('click', () => {
 });
 
 // ---------- start ----------
-syncShapeUI(); showUse(); showStats();
+syncShapeUI(); showUse(); showStats(); restoreKeyStatus();
 const qlat = parseFloat(qs.get('lat')), qlng = parseFloat(qs.get('lng'));
 if (Number.isFinite(qlat) && Number.isFinite(qlng)) setCentre(qlat, qlng, '', true);
 else setStatus('Search an address, or tap the map to set the centre.');
