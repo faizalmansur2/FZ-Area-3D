@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>FZ Area 3D</title>
+<meta name="description" content="Find a place on the map, set a radius and a circle or rectangle cut-out, then build that area in photorealistic 3D.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<style>
+:root{--bg:#111316;--panel:#1a1d22;--line:#2c3139;--ink:#eef0f3;--mute:#9aa3ae;--acc:#ff5a36;--acc2:#ffd2c6;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+h1{font-family:"Space Grotesk",Inter,sans-serif;margin:0;line-height:1.05}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#map,#view{position:fixed;inset:0}
+#view[hidden],#map[hidden]{display:none}
+#map{background:#dfe3e8}
+.leaflet-container{font:12px Inter,sans-serif}
+.ctr{width:22px!important;height:22px!important;margin:-11px 0 0 -11px!important;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 2px 6px #0007;cursor:grab}
+.cesium-viewer .cesium-viewer-bottom{left:auto!important;right:8px!important;top:auto!important;bottom:8px!important;max-width:60%;text-align:right}
+@media (max-width:700px){.cesium-viewer .cesium-viewer-bottom{top:8px!important;bottom:auto!important;max-width:90%}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map for choosing the area"></div>
+<div id="view" hidden aria-label="3D view"></div>
+
+<style>
+#panel{position:fixed;left:12px;top:12px;width:360px;max-height:calc(100% - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px #0008;z-index:1000}
+#panel header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 10px;position:sticky;top:0;background:var(--panel);z-index:2}
+#panel h1{font-size:22px}
+#panel h1 b{color:var(--acc)}
+#modeTag{font-size:12px;color:var(--mute);margin-top:4px}
+#collapse{display:none}
+.sec{padding:10px 16px;border-top:1px solid var(--line)}
+.sec>label,.lbl{display:block;font-size:13px;color:var(--mute);margin-bottom:6px}
+.step{display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px}
+.step i{font-style:normal;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=number],input[type=password]{width:100%;height:44px;padding:0 12px;background:#0f1114;border:1px solid var(--line);border-radius:10px;font-size:16px}
+input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn{height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:#23272e;cursor:pointer;white-space:nowrap;font-weight:500}
+.btn:hover{background:#2b3038}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.btn.on{background:var(--acc2);color:#1a1d22;border-color:var(--acc2)}
+.btn.big{width:100%;height:50px;font-size:16px}
+.grow{flex:1}
+.seg{display:flex;background:#0f1114;border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
+.seg button{flex:1;height:38px;border:0;border-radius:8px;background:none;cursor:pointer;font-weight:500;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--acc);color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--line);background:#23272e;cursor:pointer;font-size:14px}
+.chips button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid3 span,.grid2 span{display:block;font-size:12px;color:var(--mute);margin-bottom:4px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+#results{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+#results button{width:100%;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0f1114;cursor:pointer;font-size:13px;line-height:1.35}
+#results button:hover{border-color:var(--acc)}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+#stats div{background:#0f1114;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+#stats b{display:block;font-family:"Space Grotesk",sans-serif;font-size:15px;line-height:1.25}
+#stats small{color:var(--mute);font-size:12px}
+#status{font-size:13px;color:var(--mute);min-height:20px;margin-top:6px}
+#status.err{color:#ff8f7a}
+.hint{font-size:12px;color:var(--mute);margin:6px 0 0}
+.hint a{color:var(--acc2)}
+[hidden]{display:none!important}
+.tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tools .btn{padding:0 6px;font-size:14px}
+.bar{height:6px;background:#0f1114;border-radius:3px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--acc);width:0}
+#uText{font-size:13px}
+.link{background:none;border:0;padding:0;color:var(--acc2);cursor:pointer;font-size:12px;text-decoration:underline}
+#foot{font-size:12px;color:var(--mute);padding:10px 16px 14px;border-top:1px solid var(--line)}
+@media (max-width:700px){
+ #panel{left:0;right:0;top:auto;bottom:0;width:auto;max-height:52%;border-radius:16px 16px 0 0;border-bottom:0}
+ #panel.min{max-height:none}
+ #panel.min .sec,#panel.min #foot{display:none}
+ #panel.min .sec.keep{display:block}
+ #collapse{display:inline-flex;align-items:center}
+}
+</style>
+<aside id="panel" aria-label="Area controls">
+  <header>
+    <div><h1>FZ Area <b>3D</b></h1><div id="modeTag">Step 1 of 2 · plan on the map</div></div>
+    <button class="btn" id="collapse" aria-expanded="true">Hide</button>
+  </header>
+
+  <!-- STEP 1: find -->
+  <div class="sec keep plan">
+    <div class="step"><i>1</i>Find the place</div>
+    <form class="row" id="addrForm">
+      <input type="text" id="addr" class="grow" placeholder="Jalan Tandang, Petaling Jaya" autocomplete="street-address" aria-label="Address or lat, lng">
+      <button class="btn pri" type="submit">Search</button>
+    </form>
+    <ul id="results"></ul>
+    <div id="status" role="status" aria-live="polite"></div>
+    <p class="hint">Or tap the map to drop the centre. Drag the orange dot to fine-tune.</p>
+  </div>
+
+  <!-- STEP 2: area -->
+  <div class="sec plan">
+    <div class="step"><i>2</i>Set the area</div>
+    <div class="seg" id="shapeSeg">
+      <button type="button" data-v="circle" aria-pressed="true">Circle</button>
+      <button type="button" data-v="rect" aria-pressed="false">Rectangle</button>
+    </div>
+    <label for="radius" id="sizeLbl" style="margin-top:10px">Radius (m)</label>
+    <div class="chips" id="chips"></div>
+    <input type="number" id="radius" min="50" max="5000" step="50" value="500" inputmode="numeric" style="margin-top:8px">
+    <div id="rectOpts" hidden style="margin-top:8px">
+      <div class="grid3">
+        <label><span>Width E–W (m)</span><input type="number" id="rw" min="50" max="10000" step="50" value="1000" inputmode="numeric"></label>
+        <label><span>Length N–S (m)</span><input type="number" id="rl" min="50" max="10000" step="50" value="1000" inputmode="numeric"></label>
+        <label><span>Rotate (°)</span><input type="number" id="rot" min="-180" max="180" step="5" value="0" inputmode="numeric"></label>
+      </div>
+      <p class="hint">Radius chips set a square of 2 × radius. Rotate turns it clockwise.</p>
+    </div>
+    <span class="lbl" style="margin-top:10px">Outside the area (in 3D)</span>
+    <div class="seg" id="outSeg">
+      <button type="button" data-v="cut" aria-pressed="true">Cut away</button>
+      <button type="button" data-v="show" aria-pressed="false">Show, outline only</button>
+    </div>
+    <div id="stats">
+      <div><small>Area</small><b id="sArea">–</b></div>
+      <div><small>Size</small><b id="sSize">–</b></div>
+      <div><small>Ground elev.</small><b id="sElev">–</b></div>
+    </div>
+  </div>
+
+  <!-- key / source -->
+  <div class="sec" id="keySec" hidden>
+    <span class="lbl">3D data source</span>
+    <div class="seg" id="provSeg" style="margin-bottom:10px">
+      <button type="button" data-v="ion" aria-pressed="true">Cesium ion (free)</button>
+      <button type="button" data-v="google" aria-pressed="false">Google key</button>
+    </div>
+    <label for="apiKey" id="keyLbl">Cesium ion access token</label>
+    <div class="row">
+      <input type="password" id="apiKey" class="grow" autocomplete="off">
+      <button class="btn" id="saveKey">Save</button>
+    </div>
+    <p class="hint" id="keyHint"></p>
+  </div>
+
+  <!-- build / 3D tools -->
+  <div class="sec keep">
+    <div id="planActions">
+      <button class="btn pri big" id="bBuild">Build 3D</button>
+      <p class="hint" id="buildHint">Uses 1 of your 3D loads. Changing the area afterwards is free.</p>
+    </div>
+    <div id="viewActions" hidden>
+      <div class="tools">
+        <button class="btn" id="bBack">Back to map</button>
+        <button class="btn" id="bFit">Fit view</button>
+        <button class="btn" id="bTop">Top view</button>
+        <button class="btn" id="bPick" aria-pressed="false">Move centre</button>
+        <button class="btn" id="bMeasure" aria-pressed="false">Measure</button>
+        <button class="btn" id="bShot">Screenshot</button>
+      </div>
+      <p class="hint" id="toolHint"></p>
+      <div id="status3d" class="hint" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+
+  <div class="sec" id="detailSec" hidden>
+    <span class="lbl">3D detail</span>
+    <div class="seg" id="qSeg">
+      <button type="button" data-v="24" aria-pressed="false">Low</button>
+      <button type="button" data-v="16" aria-pressed="true">Normal</button>
+      <button type="button" data-v="6" aria-pressed="false">High</button>
+    </div>
+  </div>
+
+  <div class="sec">
+    <span class="lbl">3D usage limit (this browser)</span>
+    <div id="uText">–</div>
+    <div class="bar"><i id="uBar"></i></div>
+    <div class="grid2" style="margin-top:8px">
+      <label><span>3D loads per day</span><input type="number" id="limDay" min="1" max="1000" step="1" inputmode="numeric"></label>
+      <label><span>3D loads per month</span><input type="number" id="limMon" min="1" max="100000" step="10" inputmode="numeric"></label>
+    </div>
+    <p class="hint">The map step is free and unlimited. Only "Build 3D" counts: 1,000 free 3D loads a month on Cesium ion or Google.</p>
+  </div>
+
+  <div id="foot">Created by Faizal Mansur with AI · Map © OpenStreetMap, CARTO, Esri · 3D © Google · <button class="link" id="bLink" type="button">Copy link</button> · <button class="link" id="chgKey" type="button">Change token or key</button></div>
+</aside>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } },
+  set(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const setStatus = (t, err) => {
+  const el = st.mode === '3d' ? $('status3d') : $('status');
+  el.textContent = t; el.classList.toggle('err', !!err); el.style.color = err ? '#ff8f7a' : '';
+};
+const clampN = (v, lo, hi, d) => { v = +v; return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+const isMobile = () => matchMedia('(max-width:700px)').matches;
+
+// ---------- state ----------
+const qs = new URLSearchParams(location.search);
+const st = {
+  prov: store.get('fzA3d.prov') || 'ion',
+  keys: { ion: store.get('fzA3d.ion') || '', google: store.get('fzA3d.key') || '' },
+  get key(){ return this.keys[this.prov]; },
+  lat: null, lng: null, label: '',
+  shape: qs.get('shape') === 'rect' ? 'rect' : (store.get('fzA3d.shape') || 'circle'),
+  r: clampN(qs.get('r') || store.get('fzA3d.r') || 500, 50, 5000, 500),
+  w: 0, l: 0, rot: clampN(qs.get('rot') || 0, -180, 180, 0),
+  out: qs.get('out') === 'show' ? 'show' : 'cut',
+  sse: +(store.get('fzA3d.sse') || 16),
+  ground: 0, mode: 'plan', tool: null
+};
+st.w = clampN(qs.get('w') || st.r * 2, 50, 10000, 1000);
+st.l = clampN(qs.get('l') || st.r * 2, 50, 10000, 1000);
+const provName = () => st.prov === 'ion' ? 'Cesium ion token' : 'Google Maps API key';
+
+// ---------- usage limits (per browser) ----------
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+let use = {};
+try { use = JSON.parse(store.get('fzA3d.use') || '{}') || {}; } catch (e) { use = {}; }
+use.limDay = +use.limDay || 30; use.limMon = +use.limMon || 900;
+function useNow(){
+  const t = today();
+  if (use.m !== t.slice(0, 7)) { use.m = t.slice(0, 7); use.mon = 0; use.geo = 0; }
+  if (use.d !== t) { use.d = t; use.day = 0; }
+  return use;
+}
+const saveUse = () => store.set('fzA3d.use', JSON.stringify(use));
+function showUse(){
+  const u = useNow();
+  $('uText').textContent = `Today ${u.day} / ${u.limDay} · This month ${u.mon} / ${u.limMon}`;
+  $('uBar').style.width = Math.min(100, u.mon / u.limMon * 100) + '%';
+  $('limDay').value = u.limDay; $('limMon').value = u.limMon;
+}
+function canLoad(){
+  const u = useNow();
+  if (u.day >= u.limDay) return `Daily limit reached (${u.limDay} 3D loads). Raise it under "3D usage limit" or try tomorrow.`;
+  if (u.mon >= u.limMon) return `Monthly limit reached (${u.limMon} 3D loads). Raise it under "3D usage limit" or wait for next month.`;
+  return '';
+}
+for (const id of ['limDay', 'limMon']) $(id).addEventListener('change', () => {
+  use.limDay = clampN($('limDay').value, 1, 1000, 30);
+  use.limMon = clampN($('limMon').value, 1, 100000, 900);
+  saveUse(); showUse();
+});
+
+// ---------- geometry ----------
+const R = 6378137;
+function enuPoints(n){
+  const out = [];
+  if (st.shape === 'circle') {
+    n = n || 96;
+    for (let i = 0; i < n; i++) { const a = i / n * 2 * Math.PI; out.push([st.r * Math.cos(a), st.r * Math.sin(a)]); }
+  } else {
+    const hw = st.w / 2, hl = st.l / 2, t = -st.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    for (const [x, y] of [[-hw,-hl],[hw,-hl],[hw,hl],[-hw,hl]]) out.push([x*c - y*s, x*s + y*c]);
+  }
+  return out;
+}
+const llPoints = () => enuPoints(72).map(([x, y]) => [
+  st.lat + y / R * 180 / Math.PI,
+  st.lng + x / (R * Math.cos(st.lat * Math.PI / 180)) * 180 / Math.PI
+]);
+const halfSize = () => st.shape === 'circle' ? st.r : Math.hypot(st.w, st.l) / 2;
+const fmtM = m => m >= 1000 ? (m/1000).toFixed(m % 1000 ? 2 : 0) + ' km' : Math.round(m) + ' m';
+const fmtA = a => a >= 1e6 ? (a/1e6).toFixed(2) + ' km²' : a >= 1e4 ? (a/1e4).toFixed(1) + ' ha' : Math.round(a) + ' m²';
+function showStats(){
+  $('sArea').textContent = st.lat == null ? '–' : fmtA(st.shape === 'circle' ? Math.PI * st.r * st.r : st.w * st.l);
+  $('sSize').textContent = st.shape === 'circle' ? 'Ø ' + fmtM(2 * st.r) : fmtM(st.w) + ' × ' + fmtM(st.l);
+}
+
+// ---------- STEP 1: 2D map ----------
+const L = window.L;
+const map = L.map('map', { zoomControl: false }).setView([3.14, 101.69], 11);
+L.control.zoom({ position: 'topright' }).addTo(map);
+// Base maps. CARTO and Esri also work when the page is opened as a local file
+// (OpenStreetMap's own tile servers block requests that carry no website address).
+const osmAttr = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const bases = {
+  'Street': L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    subdomains: 'abcd', maxZoom: 20, attribution: osmAttr + ' © <a href="https://carto.com/attributions">CARTO</a>' }),
+  'Satellite': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, maxNativeZoom: 18, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: osmAttr })
+};
+let baseName = store.get('fzA3d.base');
+if (!bases[baseName] || (baseName === 'OpenStreetMap' && location.protocol === 'file:')) baseName = 'Street';
+bases[baseName].addTo(map);
+L.control.layers(bases, null, { position: 'topright', collapsed: true }).addTo(map);
+map.on('baselayerchange', e => store.set('fzA3d.base', e.name));
+let shapeLayer = null, ctrMarker = null;
+const ctrIcon = L.divIcon({ className: 'ctr', iconSize: [22, 22] });
+
+function fitPad(){
+  const p = $('panel');
+  return isMobile()
+    ? { paddingTopLeft: [20, 30], paddingBottomRight: [20, p.offsetHeight + 20] }
+    : { paddingTopLeft: [p.offsetWidth + 40, 30], paddingBottomRight: [60, 30] };
+}
+function drawPlan(fit){
+  showStats();
+  if (st.lat == null) return;
+  if (shapeLayer) map.removeLayer(shapeLayer);
+  const style = { color: '#ff5a36', weight: 3, fillColor: '#ff5a36', fillOpacity: 0.15 };
+  shapeLayer = st.shape === 'circle'
+    ? L.circle([st.lat, st.lng], Object.assign({ radius: st.r }, style))
+    : L.polygon(llPoints(), style);
+  shapeLayer.addTo(map);
+  if (!ctrMarker) {
+    ctrMarker = L.marker([st.lat, st.lng], { icon: ctrIcon, draggable: true, keyboard: true, title: 'Area centre' }).addTo(map);
+    ctrMarker.on('drag', e => { const p = e.target.getLatLng(); st.lat = p.lat; st.lng = p.lng; drawPlan(false); });
+    ctrMarker.on('dragend', () => { st.label = ''; setStatus(st.lat.toFixed(5) + ', ' + st.lng.toFixed(5)); writeUrl(); });
+  } else ctrMarker.setLatLng([st.lat, st.lng]);
+  if (fit) map.fitBounds(shapeLayer.getBounds(), fitPad());
+}
+function setCentre(lat, lng, label, fit){
+  st.lat = lat; st.lng = lng; st.label = label || '';
+  drawPlan(fit);
+  setStatus((label ? label + ' · ' : '') + lat.toFixed(5) + ', ' + lng.toFixed(5));
+  writeUrl();
+}
+map.on('click', e => setCentre(e.latlng.lat, e.latlng.lng, '', false));
+
+// address search: tries several free services in turn, so one being blocked doesn't stop you
+async function getJSON(url, ms){
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms || 8000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await r.json();
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'timed out' : (e.message || 'blocked')); }
+  finally { clearTimeout(t); }
+}
+const searchers = [
+  { name: 'OpenStreetMap', run: async q => {
+      const js = await getJSON('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&q=' + encodeURIComponent(q));
+      return js.map(x => ({ lat: +x.lat, lng: +x.lon, name: x.display_name }));
+  }},
+  { name: 'Photon', run: async q => {
+      const js = await getJSON('https://photon.komoot.io/api/?limit=5&lang=en&q=' + encodeURIComponent(q));
+      return (js.features || []).map(f => {
+        const p = f.properties || {};
+        const name = [p.name, p.housenumber && p.street ? p.housenumber + ' ' + p.street : p.street, p.district, p.city, p.state, p.country]
+          .filter((v, i, a) => v && a.indexOf(v) === i).join(', ');
+        return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: name || 'Unnamed place' };
+      });
+  }},
+  { name: 'Cesium ion', run: async q => {
+      if (!st.keys.ion) throw new Error('no token saved');
+      const js = await getJSON('https://api.cesium.com/v1/geocode/search?geocoder=google&text=' + encodeURIComponent(q) + '&access_token=' + encodeURIComponent(st.keys.ion));
+      return (js.features || []).slice(0, 5).map(f => ({ lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: (f.properties && f.properties.label) || 'Unnamed place' }));
+  }}
+];
+let lastErrors = [];
+async function search(q){
+  const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) return [{ lat: +m[1], lng: +m[2], name: '' }];
+  lastErrors = [];
+  let empty = false;
+  for (const s of searchers) {
+    try {
+      const res = await s.run(q);
+      if (res.length) return res;
+      empty = true;
+    } catch (e) { lastErrors.push(s.name + ': ' + e.message); console.warn(s.name, e); }
+  }
+  if (empty) return [];
+  throw new Error('all failed');
+}
+let lastResults = [];
+$('addrForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('addr').value.trim();
+  $('results').innerHTML = '';
+  if (!q) { setStatus('Type an address, a place name or coordinates.', true); return; }
+  setStatus('Searching…');
+  try {
+    lastResults = await search(q);
+    if (!lastResults.length) { setStatus('No match. Try a shorter name, add the city (e.g. "Jalan Tandang, Petaling Jaya"), or tap the map instead.', true); return; }
+    if (lastResults.length === 1) { const g = lastResults[0]; setCentre(g.lat, g.lng, g.name.split(',')[0], true); return; }
+    setStatus('Pick the right place:');
+    $('results').innerHTML = lastResults.map((g, i) => `<li><button type="button" data-i="${i}">${esc(g.name)}</button></li>`).join('');
+  } catch (err) {
+    const where = location.protocol === 'file:' ? ' This page is opened as a file; open it from your GitHub Pages link instead.'
+      : /claude\.ai|claudeusercontent/.test(location.hostname) ? ' This preview blocks outside requests; open it from your GitHub Pages link instead.' : '';
+    setStatus('Search failed (' + lastErrors.join(' · ') + ').' + where + ' You can still tap the map or enter coordinates like 3.1036, 101.6420.', true);
+  }
+});
+$('results').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const g = lastResults[+b.dataset.i];
+  $('results').innerHTML = '';
+  setCentre(g.lat, g.lng, g.name.split(',')[0], true);
+});
+
+// ---------- shared controls ----------
+function seg(id, val, fn){
+  const el = $(id);
+  const set = v => el.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === String(v)));
+  set(val);
+  el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; set(b.dataset.v); fn(b.dataset.v); });
+}
+const presets = [250, 500, 1000, 2000, 3000];
+function syncShapeUI(){
+  $('rectOpts').hidden = st.shape !== 'rect';
+  $('sizeLbl').textContent = st.shape === 'rect' ? 'Radius (m), sets a square' : 'Radius (m)';
+  $('radius').value = st.r; $('rw').value = st.w; $('rl').value = st.l; $('rot').value = st.rot;
+  $('chips').innerHTML = presets.map(p => `<button type="button" data-r="${p}" aria-pressed="${p === st.r}">${fmtM(p)}</button>`).join('');
+}
+function refresh(refit){
+  writeUrl();
+  if (st.mode === '3d') { applyArea3D(); if (refit) fly(false); }
+  else drawPlan(refit);
+}
+seg('shapeSeg', st.shape, v => { st.shape = v; store.set('fzA3d.shape', v); syncShapeUI(); refresh(true); });
+seg('outSeg', st.out, v => { st.out = v; refresh(false); });
+seg('qSeg', st.sse, v => { st.sse = +v; store.set('fzA3d.sse', v); if (tileset) { tileset.maximumScreenSpaceError = st.sse; rr(); } });
+$('chips').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  st.r = +b.dataset.r; st.w = st.l = st.r * 2; store.set('fzA3d.r', st.r);
+  syncShapeUI(); refresh(true);
+});
+$('radius').addEventListener('change', () => {
+  st.r = clampN($('radius').value, 50, 5000, 500); st.w = st.l = st.r * 2; store.set('fzA3d.r', st.r);
+  syncShapeUI(); refresh(true);
+});
+for (const id of ['rw', 'rl', 'rot']) $(id).addEventListener('change', () => {
+  st.w = clampN($('rw').value, 50, 10000, 1000);
+  st.l = clampN($('rl').value, 50, 10000, 1000);
+  st.rot = clampN($('rot').value, -180, 180, 0);
+  syncShapeUI(); refresh(id !== 'rot');
+});
+
+// ---------- token / key ----------
+function syncKeyUI(){
+  $('apiKey').value = st.key;
+  $('keyLbl').textContent = provName();
+  $('apiKey').placeholder = st.prov === 'ion' ? 'eyJhbGciOi…' : 'AIza…';
+  $('keyHint').innerHTML = st.prov === 'ion'
+    ? 'Free personal account at <a href="https://ion.cesium.com" target="_blank" rel="noopener">ion.cesium.com</a>, no card. 1,000 3D loads a month, then it pauses until next month. Stored only in this browser.'
+    : 'Needs <b>Map Tiles API</b> enabled on the key, with billing on. A Maps Demo Key (no billing) is not expected to load 3D. Stored only in this browser.';
+}
+seg('provSeg', st.prov, v => {
+  st.prov = v; store.set('fzA3d.prov', v);
+  dropTiles(); syncKeyUI();
+});
+syncKeyUI();
+$('chgKey').addEventListener('click', () => { $('keySec').hidden = false; $('panel').classList.remove('min'); $('apiKey').focus(); });
+$('saveKey').addEventListener('click', () => {
+  const k = $('apiKey').value.trim();
+  if (!k) { setStatus('Paste your ' + provName() + '.', true); return; }
+  if (k !== st.key) dropTiles();
+  st.keys[st.prov] = k; store.set(st.prov === 'ion' ? 'fzA3d.ion' : 'fzA3d.key', k);
+  $('keySec').hidden = true;
+  setStatus('Saved. Press "Build 3D" when the area is ready.');
+});
+
+// ---------- STEP 2: 3D (Cesium loads only when needed) ----------
+let C = null, viewer = null, scene = null, tileset = null, clip = null, clipOK = false, outlineEnt = null, centreEnt = null;
+const rr = () => scene && scene.requestRender();
+function dropTiles(){ if (tileset && scene) { scene.primitives.remove(tileset); } tileset = null; }
+
+function loadCesium(){
+  if (window.Cesium) return Promise.resolve(window.Cesium);
+  return new Promise((res, rej) => {
+    window.CESIUM_BASE_URL = 'https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/';
+    const s = document.createElement('script');
+    s.src = window.CESIUM_BASE_URL + 'Cesium.js';
+    s.onload = () => res(window.Cesium);
+    s.onerror = () => rej(new Error('Cesium load failed'));
+    document.head.appendChild(s);
+  });
+}
+
+function initViewer(){
+  C.Ion.defaultAccessToken = undefined;
+  viewer = new C.Viewer('view', {
+    globe: false, baseLayer: false, baseLayerPicker: false, geocoder: false, homeButton: false,
+    sceneModePicker: false, navigationHelpButton: false, animation: false, timeline: false,
+    fullscreenButton: false, infoBox: false, selectionIndicator: false,
+    requestRenderMode: true, maximumRenderTimeChange: Infinity,
+    contextOptions: { webgl: { preserveDrawingBuffer: true } }
+  });
+  scene = viewer.scene;
+  scene.backgroundColor = C.Color.fromCssColorString('#111316');
+  scene.skyBox.show = false; scene.sun.show = false; scene.moon.show = false; scene.skyAtmosphere.show = false;
+  clip = new C.ClippingPolygonCollection({ inverse: true, enabled: true });
+  clipOK = C.ClippingPolygonCollection.isSupported(scene);
+  const handler = new C.ScreenSpaceEventHandler(scene.canvas);
+  handler.setInputAction(onPick3D, C.ScreenSpaceEventType.LEFT_CLICK);
+}
+
+async function loadTiles(){
+  if (tileset) return true;
+  const block = canLoad();
+  if (block) { setStatus(block, true); return false; }
+  const u = useNow(); u.day++; u.mon++; saveUse(); showUse();
+  try {
+    setStatus('Connecting to 3D tiles…');
+    const opts = { maximumScreenSpaceError: st.sse, showCreditsOnScreen: true };
+    if (st.prov === 'ion') {
+      C.Ion.defaultAccessToken = st.key;
+      C.GoogleMaps.defaultApiKey = undefined;
+      tileset = await C.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true }, opts);
+    } else {
+      tileset = await C.createGooglePhotorealistic3DTileset({ key: st.key, onlyUsingWithGoogleGeocoder: true }, opts);
+    }
+    tileset.tileFailed.addEventListener(() => setStatus('Some tiles failed to load. Check the ' + provName() + ' and its allowed URLs.', true));
+    scene.primitives.add(tileset);
+    if (clipOK) tileset.clippingPolygons = clip;
+    return true;
+  } catch (e) {
+    tileset = null; console.error(e);
+    setStatus(st.prov === 'ion'
+      ? 'Cesium ion refused the request. Check the token is pasted fully, has the "assets:read" scope, allows this site\'s URL, and the monthly free quota is not used up.'
+      : 'Google refused the 3D tiles request. A Demo Key does not include 3D tiles; a full key needs Map Tiles API enabled, billing on, and this site allowed in its website restrictions.', true);
+    return false;
+  }
+}
+
+function worldPoints(h){
+  const m = C.Transforms.eastNorthUpToFixedFrame(C.Cartesian3.fromDegrees(st.lng, st.lat, h));
+  return enuPoints().map(([x, y]) => C.Matrix4.multiplyByPoint(m, new C.Cartesian3(x, y, 0), new C.Cartesian3()));
+}
+function applyArea3D(){
+  showStats();
+  if (!viewer || st.lat == null) return;
+  const pts = worldPoints(st.ground);
+  clip.removeAll();
+  clip.add(new C.ClippingPolygon({ positions: pts }));
+  clip.enabled = st.out === 'cut' && clipOK;
+  if (outlineEnt) viewer.entities.remove(outlineEnt);
+  outlineEnt = viewer.entities.add({ polyline: {
+    positions: [...pts, pts[0]], width: 4, clampToGround: true,
+    classificationType: C.ClassificationType.CESIUM_3D_TILE,
+    material: C.Color.fromCssColorString('#ff5a36')
+  }});
+  if (centreEnt) viewer.entities.remove(centreEnt);
+  centreEnt = viewer.entities.add({
+    position: C.Cartesian3.fromDegrees(st.lng, st.lat, st.ground + 2),
+    point: { pixelSize: 10, color: C.Color.fromCssColorString('#ff5a36'), outlineColor: C.Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY }
+  });
+  if (!clipOK && st.out === 'cut') setStatus('This browser has no WebGL 2, so the cut-out cannot be applied. Outline shown instead.', true);
+  rr();
+}
+function fly(top){
+  if (!viewer || st.lat == null) return;
+  const c = C.Cartesian3.fromDegrees(st.lng, st.lat, st.ground);
+  const s = halfSize();
+  const off = top
+    ? new C.HeadingPitchRange(st.shape === 'rect' ? -st.rot * Math.PI / 180 : 0, -Math.PI / 2 + 0.001, s * 3.2)
+    : new C.HeadingPitchRange(C.Math.toRadians(20), C.Math.toRadians(-38), s * 2.7);
+  viewer.camera.flyToBoundingSphere(new C.BoundingSphere(c, s), { offset: off, duration: 2 });
+}
+async function sampleGround(){
+  try {
+    const res = await scene.sampleHeightMostDetailed([C.Cartographic.fromDegrees(st.lng, st.lat)], [outlineEnt, centreEnt].filter(Boolean));
+    const h = res[0].height;
+    if (Number.isFinite(h)) {
+      st.ground = h;
+      $('sElev').textContent = Math.round(h) + ' m';
+      $('sElev').title = 'Ellipsoid height from the 3D model, not mean sea level';
+      applyArea3D();
+      return true;
+    }
+  } catch (e) { console.warn(e); }
+  return false;
+}
+async function show3DArea(){
+  if (!(await loadTiles())) return;
+  st.ground = 0;
+  applyArea3D();
+  fly(false);
+  const where = (st.label ? st.label + ' · ' : '') + st.lat.toFixed(5) + ', ' + st.lng.toFixed(5);
+  setStatus(where + ' · loading 3D…');
+  setTimeout(async () => { if (await sampleGround()) fly(false); setStatus(where); }, 2200);
+}
+
+function setMode(m){
+  st.mode = m;
+  const is3d = m === '3d';
+  $('map').hidden = is3d; $('view').hidden = !is3d;
+  $('planActions').hidden = is3d; $('viewActions').hidden = !is3d; $('detailSec').hidden = !is3d;
+  document.querySelectorAll('.plan').forEach(el => el.classList.toggle('keep', !is3d));
+  $('modeTag').textContent = is3d ? 'Step 2 of 2 · 3D view' : 'Step 1 of 2 · plan on the map';
+  if (!is3d) { setTool(null); setTimeout(() => { map.invalidateSize(); drawPlan(true); }, 50); }
+}
+
+$('bBuild').addEventListener('click', async () => {
+  if (st.lat == null) { setStatus('First search a place or tap the map to set the centre.', true); return; }
+  if (!st.key) { $('keySec').hidden = false; $('panel').classList.remove('min'); setStatus('Paste your ' + provName() + ' below and Save, then press Build 3D again.', true); $('apiKey').focus(); return; }
+  const block = tileset ? '' : canLoad();
+  if (block) { setStatus(block, true); return; }
+  $('bBuild').disabled = true; $('bBuild').textContent = 'Loading 3D engine…';
+  try { C = await loadCesium(); }
+  catch (e) { setStatus('Could not load the 3D engine. Check the internet connection.', true); $('bBuild').disabled = false; $('bBuild').textContent = 'Build 3D'; return; }
+  $('bBuild').disabled = false; $('bBuild').textContent = 'Build 3D';
+  setMode('3d');
+  if (!viewer) initViewer();
+  if (isMobile() && !$('panel').classList.contains('min')) $('collapse').click();
+  show3DArea();
+});
+$('bBack').addEventListener('click', () => setMode('plan'));
+$('bFit').addEventListener('click', () => fly(false));
+$('bTop').addEventListener('click', () => fly(true));
+
+// ---------- 3D tools: move centre / measure / screenshot ----------
+let mPts = [], mEnts = [];
+function setTool(t){
+  st.tool = t && st.tool !== t ? t : null;
+  for (const [id, k] of [['bPick', 'pick'], ['bMeasure', 'measure']]) {
+    $(id).classList.toggle('on', st.tool === k); $(id).setAttribute('aria-pressed', st.tool === k);
+  }
+  $('toolHint').textContent = st.tool === 'pick' ? 'Tap the 3D model where the new centre should be.'
+    : st.tool === 'measure' ? 'Tap two points on the model: shows straight, horizontal and height difference. Tap again to start over.' : '';
+  if (st.tool !== 'measure') clearMeasure();
+}
+function clearMeasure(){ if (viewer) mEnts.forEach(e => viewer.entities.remove(e)); mEnts = []; mPts = []; rr(); }
+$('bPick').addEventListener('click', () => setTool('pick'));
+$('bMeasure').addEventListener('click', () => setTool('measure'));
+function onPick3D(ev){
+  if (!st.tool || !scene.pickPositionSupported) return;
+  const p = scene.pickPosition(ev.position);
+  if (!C.defined(p)) return;
+  const c = C.Cartographic.fromCartesian(p);
+  if (st.tool === 'pick') {
+    setTool(null);
+    st.lat = C.Math.toDegrees(c.latitude); st.lng = C.Math.toDegrees(c.longitude); st.label = '';
+    writeUrl(); show3DArea();
+    return;
+  }
+  if (mPts.length === 2) clearMeasure();
+  mPts.push(p);
+  mEnts.push(viewer.entities.add({ position: p, point: { pixelSize: 9, color: C.Color.WHITE, outlineColor: C.Color.fromCssColorString('#ff5a36'), outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY } }));
+  if (mPts.length === 2) {
+    const [a, b] = mPts;
+    const ca = C.Cartographic.fromCartesian(a), cb = C.Cartographic.fromCartesian(b);
+    const d3 = C.Cartesian3.distance(a, b);
+    const dH = new C.EllipsoidGeodesic(ca, cb).surfaceDistance;
+    const dz = Math.abs(cb.height - ca.height);
+    mEnts.push(viewer.entities.add({ polyline: { positions: [a, b], width: 3, material: C.Color.WHITE, depthFailMaterial: C.Color.WHITE.withAlpha(0.5) } }));
+    mEnts.push(viewer.entities.add({ position: C.Cartesian3.midpoint(a, b, new C.Cartesian3()), label: {
+      text: `${d3.toFixed(1)} m\nhoriz ${dH.toFixed(1)} m · ΔH ${dz.toFixed(1)} m`,
+      font: '600 14px Inter, sans-serif', fillColor: C.Color.WHITE, showBackground: true,
+      backgroundColor: C.Color.fromCssColorString('#1a1d22').withAlpha(0.9), backgroundPadding: new C.Cartesian2(8, 6),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY, pixelOffset: new C.Cartesian2(0, -18)
+    }}));
+    $('toolHint').textContent = `Straight ${d3.toFixed(1)} m · horizontal ${dH.toFixed(1)} m · height difference ${dz.toFixed(1)} m. Accuracy depends on Google's mesh (typically metre-level).`;
+  }
+  rr();
+}
+$('bShot').addEventListener('click', () => {
+  if (!scene) return;
+  scene.render();
+  const a = document.createElement('a');
+  a.href = scene.canvas.toDataURL('image/png');
+  a.download = 'FZ Area 3D ' + (st.lat != null ? st.lat.toFixed(4) + '_' + st.lng.toFixed(4) : 'view') + '.png';
+  document.body.appendChild(a); a.click(); a.remove();
+});
+
+// ---------- link ----------
+function writeUrl(){
+  if (st.lat == null) return;
+  const p = new URLSearchParams({ lat: st.lat.toFixed(6), lng: st.lng.toFixed(6), shape: st.shape, r: st.r, out: st.out });
+  if (st.shape === 'rect') { p.set('w', st.w); p.set('l', st.l); p.set('rot', st.rot); }
+  history.replaceState(null, '', location.pathname + '?' + p.toString());
+}
+$('bLink').addEventListener('click', async () => {
+  writeUrl();
+  try { await navigator.clipboard.writeText(location.href); setStatus('Link copied. It opens this area on the map; each viewer needs their own token to build 3D.'); }
+  catch (e) { setStatus(location.href); }
+});
+
+// ---------- mobile collapse ----------
+$('collapse').addEventListener('click', () => {
+  const min = $('panel').classList.toggle('min');
+  $('collapse').textContent = min ? 'More' : 'Hide';
+  $('collapse').setAttribute('aria-expanded', !min);
+});
+
+// ---------- start ----------
+syncShapeUI(); showUse(); showStats();
+const qlat = parseFloat(qs.get('lat')), qlng = parseFloat(qs.get('lng'));
+if (Number.isFinite(qlat) && Number.isFinite(qlng)) setCentre(qlat, qlng, '', true);
+else setStatus('Search an address, or tap the map to set the centre.');
+}
+</script>
+</body>
+</html>
