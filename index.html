@@ -28,6 +28,7 @@ button,input,select{font:inherit;color:inherit}
 <body>
 <div id="map" aria-label="Map for choosing the area"></div>
 <div id="view" hidden aria-label="3D view"></div>
+<div id="drawBar" hidden><span id="drawTxt">Tap the corners of the building</span><button class="btn" id="dUndo" type="button">Undo</button><button class="btn" id="dCancel" type="button">Cancel</button><button class="btn pri" id="dDone" type="button">Finish</button></div>
 
 <style>
 #panel{position:fixed;left:12px;top:12px;width:360px;max-height:calc(100% - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px #0008;z-index:1000}
@@ -79,6 +80,13 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
 #keyStatus.ok{border-color:#2f9e6a;color:#8fe0b8}#keyStatus.bad{border-color:#c0503a;color:#ff9c88}#keyStatus.wait{color:var(--mute)}
 #keyStatus button{margin-left:6px}
 .chk{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--mute);margin-top:8px;cursor:pointer}.chk input{width:18px;height:18px;margin:1px 0 0;accent-color:var(--acc);flex:none}
+select{width:100%;height:44px;padding:0 10px;background:#0f1114;border:1px solid var(--line);border-radius:10px;font-size:16px}
+#editor{margin-top:10px;padding:12px;border:1px solid var(--acc);border-radius:12px;background:#15181c}
+#drawBar{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:1100;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:8px 10px;box-shadow:0 6px 20px #0008}
+#drawBar[hidden]{display:none}
+#drawTxt{font-size:14px;padding:0 6px}
+.drawing #map{cursor:crosshair}
+@media (max-width:700px){#drawBar{left:8px;right:8px;transform:none;justify-content:center}}
 .link{background:none;border:0;padding:0;color:var(--acc2);cursor:pointer;font-size:12px;text-decoration:underline}
 #foot{font-size:12px;color:var(--mute);padding:10px 16px 14px;border-top:1px solid var(--line)}
 @media (max-width:700px){
@@ -156,7 +164,30 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
       <button type="button" data-v="z" aria-pressed="true">Z-up (CAD, slicers)</button>
       <button type="button" data-v="y" aria-pressed="false">Y-up (Blender, 3D apps)</button>
     </div>
-    <button class="btn big" id="bObj" style="margin-top:10px">Download OBJ</button>
+    <span class="lbl" style="margin-top:12px">Fix missing or wrong buildings</span>
+    <div class="grid2">
+      <button class="btn" id="bShowB" type="button">Show buildings</button>
+      <button class="btn" id="bDraw" type="button">Draw building</button>
+    </div>
+    <p class="hint" id="editHint">"Show buildings" draws the OpenStreetMap buildings on the map (orange). Tap one to change its height or roof, or leave it out. Buildings you draw yourself are blue and are saved in this browser.</p>
+    <div id="editor" hidden>
+      <div id="edTitle" style="font-weight:600"></div>
+      <div id="edInfo" class="hint" style="margin-top:2px"></div>
+      <label id="edNameWrap" style="display:block;margin-top:8px"><span class="lbl" style="margin:0 0 4px">Name</span><input type="text" id="edName" placeholder="Plant 3 annex"></label>
+      <div class="grid2" style="margin-top:8px">
+        <label><span>Wall height (m)</span><input type="number" id="edH" min="1" max="300" step="0.5" inputmode="decimal" placeholder="auto"></label>
+        <label><span>Roof</span><select id="edRoof"><option value="">Auto (map or guess)</option><option value="flat">Flat</option><option value="gabled">Gabled</option><option value="hipped">Hipped</option><option value="skillion">Single slope</option><option value="pyramidal">Pyramid</option><option value="dome">Dome</option></select></label>
+        <label><span>Roof pitch (°)</span><input type="number" id="edPitch" min="1" max="60" step="1" value="10" inputmode="numeric"></label>
+        <label><span>Ridge direction</span><select id="edRidge"><option value="along">Along the long side</option><option value="across">Across</option></select></label>
+      </div>
+      <label class="chk" id="edHideWrap"><input type="checkbox" id="edHide"> Leave this building out of the model</label>
+      <div class="row" style="margin-top:10px">
+        <button class="btn pri" id="edSave" type="button">Save</button>
+        <button class="btn" id="edDel" type="button">Delete</button>
+        <button class="btn" id="edClose" type="button">Close</button>
+      </div>
+    </div>
+    <button class="btn pri big" id="bObj" style="margin-top:12px">Download OBJ</button>
     <div id="objStatus" class="hint" role="status" aria-live="polite"></div>
   </div>
 
@@ -344,7 +375,7 @@ function drawPlan(fit){
   showStats();
   if (st.lat == null) return;
   if (shapeLayer) map.removeLayer(shapeLayer);
-  const style = { color: '#ff5a36', weight: 3, fillColor: '#ff5a36', fillOpacity: 0.15 };
+  const style = { color: '#ff5a36', weight: 3, fillColor: '#ff5a36', fillOpacity: 0.15, interactive: false };
   shapeLayer = st.shape === 'circle'
     ? L.circle([st.lat, st.lng], Object.assign({ radius: st.r }, style))
     : L.polygon(llPoints(), style);
@@ -363,7 +394,7 @@ function setCentre(lat, lng, label, fit){
   setStatus((label ? label + ' · ' : '') + lat.toFixed(5) + ', ' + lng.toFixed(5));
   writeUrl();
 }
-map.on('click', e => setCentre(e.latlng.lat, e.latlng.lng, '', false));
+map.on('click', e => { if (window.fzDrawClick && window.fzDrawClick(e.latlng)) return; setCentre(e.latlng.lat, e.latlng.lng, '', false); });
 
 // address search: tries several free services in turn, so one being blocked doesn't stop you
 async function getJSON(url, ms){
@@ -1186,6 +1217,147 @@ function terrainSolid(o, clip, rel, baseT, size){
 
 const pip = (pt, ring) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const a = ring[i], b = ring[j]; if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 const centroid = r => { let x = 0, y = 0; for (const p of r) { x += p[0]; y += p[1]; } return [x / r.length, y / r.length]; };
+const toLL = ([x, y]) => [st.lat + y / R * 180 / Math.PI, st.lng + x / (R * Math.cos(st.lat * Math.PI / 180)) * 180 / Math.PI];
+
+// ---------- your own buildings and corrections (saved in this browser) ----------
+let custom = [], ovr = {};
+try { custom = JSON.parse(store.get('fzA3d.custom') || '[]') || []; } catch (e) { custom = []; }
+try { ovr = JSON.parse(store.get('fzA3d.ovr') || '{}') || {}; } catch (e) { ovr = {}; }
+const saveEdits = () => { store.set('fzA3d.custom', JSON.stringify(custom)); store.set('fzA3d.ovr', JSON.stringify(ovr)); };
+let customLayer = L.layerGroup().addTo(map);
+function drawCustom(){
+  customLayer.clearLayers();
+  for (const c of custom) {
+    L.polygon(c.ll, { color: '#2563eb', weight: 2, fillColor: '#3b82f6', fillOpacity: 0.45, bubblingMouseEvents: false })
+      .on('click', () => openEditor('custom', c)).bindTooltip((c.name || 'My building') + ' · ' + c.h + ' m').addTo(customLayer);
+  }
+}
+drawCustom();
+
+let osmCache = { key: null, js: null };
+const areaBox = () => { const ll = llPoints(), la = ll.map(p => p[0]), lo = ll.map(p => p[1]); return [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)]; };
+async function getOSM(box){
+  const bb = box.map(v => v.toFixed(6)).join(',');
+  if (osmCache.key === bb) return osmCache.js;
+  const js = await overpass(`[out:json][timeout:60];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb});way["building:part"](${bb});relation["building:part"]["type"="multipolygon"](${bb}););out geom;`, objMsg);
+  osmCache = { key: bb, js };
+  return js;
+}
+// OpenStreetMap buildings, with parts taking the place of their outline
+function osmItems(js){
+  const blds = [], parts = [];
+  for (const el of js.elements || []) {
+    const tags = el.tags || {};
+    ringsFromElement(el).forEach((rg, k) => (tags['building:part'] && !tags.building ? parts : blds).push({ el, tags, rg, id: el.type[0] + el.id + (k ? '_' + k : '') }));
+  }
+  const partOwner = new Map();
+  for (const b of blds) for (const pt of parts) if (!partOwner.has(pt) && pip(centroid(pt.rg.outer), b.rg.outer)) partOwner.set(pt, b);
+  const hasParts = new Set(partOwner.values());
+  return [...blds.filter(b => !hasParts.has(b)), ...parts].map(it => Object.assign(it, { owner: partOwner.get(it) }));
+}
+const prevRenderer = L.canvas({ tolerance: 3 });
+function showPreview(items){
+  if (objLayer) map.removeLayer(objLayer);
+  const clip = enuPoints(), layers = [];
+  for (const it of items) {
+    const outerC = clipConvex(it.rg.outer, clip);
+    if (outerC.length < 3 || Math.abs(area2(outerC)) < 0.5) continue;
+    const ov = ovr[it.id] || {};
+    const style = ov.hide ? { color: '#9aa3ae', weight: 1, dashArray: '4 4', fillOpacity: 0.05, fillColor: '#9aa3ae' }
+      : { color: ov.h || ov.roof ? '#ffffff' : '#1a1d22', weight: ov.h || ov.roof ? 2 : 1, fillColor: '#ff5a36', fillOpacity: 0.5 };
+    const t = it.tags;
+    layers.push(L.polygon([outerC.map(toLL), ...it.rg.holes.map(h => clipConvex(h, clip)).filter(h => h.length >= 3).map(h => h.map(toLL))],
+      Object.assign({ renderer: prevRenderer, bubblingMouseEvents: false }, style))
+      .on('click', () => openEditor('osm', it))
+      .bindTooltip((t.name ? t.name + ' · ' : '') + (t.building || t['building:part'] || 'building') + (t.height ? ' · ' + t.height + ' m' : t['building:levels'] ? ' · ' + t['building:levels'] + ' floors' : '') + (ov.hide ? ' · left out' : ov.h ? ' · edited ' + ov.h + ' m' : '')));
+  }
+  objLayer = L.layerGroup(layers).addTo(map);
+  customLayer.eachLayer(l => l.bringToFront());
+  return layers.length;
+}
+$('bShowB').addEventListener('click', async () => {
+  if (st.lat == null) { objMsg('First search a place or tap the map to set the area.', true); return; }
+  if (st.mode === '3d') setMode('plan');
+  const b = $('bShowB'); b.disabled = true;
+  try { const n = showPreview(osmItems(await getOSM(areaBox()))); objMsg(n + ' OpenStreetMap buildings shown in orange. Tap one to edit it. Anything missing? Use "Draw building".'); }
+  catch (e) { objMsg('Could not load buildings: the free OpenStreetMap servers are busy (' + e.message + '). Try again in a few minutes.', true); }
+  finally { b.disabled = false; }
+});
+
+// editor panel
+let edTarget = null;
+function openEditor(kind, obj){
+  edTarget = { kind, obj };
+  const ed = $('editor'); ed.hidden = false;
+  $('panel').classList.remove('min'); $('collapse').textContent = 'Hide';
+  if (kind === 'custom') {
+    $('edTitle').textContent = 'Your building';
+    $('edInfo').textContent = 'Drawn by you · ' + obj.ll.length + ' corners. Height is the wall height; the roof sits on top.';
+    $('edName').value = obj.name || ''; $('edH').value = obj.h; $('edRoof').value = obj.roof || 'flat';
+    $('edPitch').value = obj.pitch || 10; $('edRidge').value = obj.ridge || 'along';
+    $('edNameWrap').hidden = false; $('edHideWrap').hidden = true; $('edDel').textContent = 'Delete';
+  } else {
+    const t = obj.tags, ov = ovr[obj.id] || {};
+    $('edTitle').textContent = (t.name || 'OpenStreetMap building') + ' (' + obj.id + ')';
+    $('edInfo').textContent = 'Type: ' + (t.building || t['building:part'] || 'not set') + ' · mapped height: ' + (t.height ? t.height + ' m' : t['building:levels'] ? t['building:levels'] + ' floors' : 'none') + ' · roof: ' + (t['roof:shape'] || 'not mapped') + '. Leave a field empty to keep the automatic value.';
+    $('edH').value = ov.h || ''; $('edRoof').value = ov.roof || ''; $('edPitch').value = ov.pitch || 10; $('edRidge').value = ov.ridge || 'along';
+    $('edHide').checked = !!ov.hide;
+    $('edNameWrap').hidden = true; $('edHideWrap').hidden = false; $('edDel').textContent = 'Reset';
+  }
+  ed.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+const closeEditor = () => { $('editor').hidden = true; edTarget = null; };
+$('edClose').addEventListener('click', closeEditor);
+$('edSave').addEventListener('click', () => {
+  if (!edTarget) return;
+  const h = parseFloat($('edH').value), roof = $('edRoof').value, pitch = clampN($('edPitch').value, 1, 60, 10), ridge = $('edRidge').value;
+  if (edTarget.kind === 'custom') {
+    Object.assign(edTarget.obj, { name: $('edName').value.trim(), h: h > 0 ? h : 8, roof: roof || 'flat', pitch, ridge });
+    drawCustom();
+  } else {
+    const ov = {};
+    if (h > 0) ov.h = h;
+    if (roof) { ov.roof = roof; ov.pitch = pitch; ov.ridge = ridge; }
+    if ($('edHide').checked) ov.hide = true;
+    if (Object.keys(ov).length) ovr[edTarget.obj.id] = ov; else delete ovr[edTarget.obj.id];
+    if (osmCache.js) showPreview(osmItems(osmCache.js));
+  }
+  saveEdits(); closeEditor(); objMsg('Saved. It will be in the next OBJ download.');
+});
+$('edDel').addEventListener('click', () => {
+  if (!edTarget) return;
+  if (edTarget.kind === 'custom') { custom = custom.filter(c => c !== edTarget.obj); drawCustom(); objMsg('Building deleted.'); }
+  else { delete ovr[edTarget.obj.id]; if (osmCache.js) showPreview(osmItems(osmCache.js)); objMsg('Back to the automatic values.'); }
+  saveEdits(); closeEditor();
+});
+
+// draw tool: tap corners on the map
+const drw = { on: false, pts: [], layer: L.layerGroup().addTo(map) };
+function drawRedraw(){
+  drw.layer.clearLayers();
+  if (drw.pts.length >= 2) L.polygon(drw.pts, { color: '#2563eb', weight: 2, dashArray: '6 4', fillColor: '#3b82f6', fillOpacity: 0.25, interactive: false }).addTo(drw.layer);
+  drw.pts.forEach((p, i) => L.circleMarker(p, { radius: i ? 5 : 7, color: '#fff', weight: 2, fillColor: '#2563eb', fillOpacity: 1, interactive: false }).addTo(drw.layer));
+  $('drawTxt').textContent = drw.pts.length < 3 ? `Tap the corners of the building (${drw.pts.length} so far)` : `${drw.pts.length} corners · tap more or press Finish`;
+}
+function startDraw(){
+  if (st.mode === '3d') setMode('plan');
+  closeEditor();
+  drw.on = true; drw.pts = []; drawRedraw();
+  $('drawBar').hidden = false; document.body.classList.add('drawing');
+  map.doubleClickZoom.disable();
+  if (isMobile() && !$('panel').classList.contains('min')) $('collapse').click();
+}
+function endDraw(){ drw.on = false; drw.layer.clearLayers(); $('drawBar').hidden = true; document.body.classList.remove('drawing'); map.doubleClickZoom.enable(); }
+window.fzDrawClick = ll => { if (!drw.on) return false; drw.pts.push([ll.lat, ll.lng]); drawRedraw(); return true; };
+$('bDraw').addEventListener('click', startDraw);
+$('dUndo').addEventListener('click', () => { drw.pts.pop(); drawRedraw(); });
+$('dCancel').addEventListener('click', endDraw);
+$('dDone').addEventListener('click', () => {
+  if (drw.pts.length < 3) { $('drawTxt').textContent = 'Need at least 3 corners'; return; }
+  const c = { id: 'c' + Date.now().toString(36), name: '', ll: drw.pts.slice(), h: clampN($('objFacH').value, 2, 100, 8), roof: 'flat', pitch: 10, ridge: 'along' };
+  custom.push(c); saveEdits(); endDraw(); drawCustom(); openEditor('custom', c);
+  objMsg('Building added. Set its height and roof, then Save.');
+});
 
 $('bObj').addEventListener('click', async () => {
   if (st.lat == null) { objMsg('First search a place or tap the map to set the area.', true); return; }
@@ -1196,14 +1368,11 @@ $('bObj').addEventListener('click', async () => {
       loadScript('https://cdn.jsdelivr.net/npm/earcut@2.2.4/dist/earcut.min.js', 'earcut'),
       loadScript('https://cdn.jsdelivr.net/npm/delaunator@5.0.1/delaunator.min.js', 'Delaunator')
     ]);
-    const ll = llPoints();
-    const lats = ll.map(p => p[0]), lngs = ll.map(p => p[1]);
-    const box = [Math.min(...lats), Math.min(...lngs), Math.max(...lats), Math.max(...lngs)];
-    const bb = box.map(v => v.toFixed(6)).join(',');
+    const box = areaBox();
     const facH = clampN($('objFacH').value, 2, 100, 8), defH = clampN($('objDefH').value, 2, 100, 6), guess = $('objGuess').checked, guessRoof = $('objRoofGuess').checked;
     const baseT = clampN($('objBase').value, 0, 50, 2), useTerrain = $('objTerrain').checked;
 
-    const osmP = overpass(`[out:json][timeout:60];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb});way["building:part"](${bb});relation["building:part"]["type"="multipolygon"](${bb}););out geom;`, objMsg);
+    const osmP = getOSM(box);
     let elev = null, terrainNote = 'flat ground';
     if (useTerrain) {
       try { elev = await loadTerrain(box); } catch (e) { console.warn(e); terrainNote = 'terrain unavailable (' + e.message + '), used flat ground'; }
@@ -1213,57 +1382,51 @@ $('bObj').addEventListener('click', async () => {
     await new Promise(r => setTimeout(r, 30));
 
     const e0 = elev ? elev(st.lat, st.lng) : 0;
-    const toLL = ([x, y]) => [st.lat + y / R * 180 / Math.PI, st.lng + x / (R * Math.cos(st.lat * Math.PI / 180)) * 180 / Math.PI];
     const rel = elev ? (p => { const q = toLL(p), v = elev(q[0], q[1]); return Number.isFinite(v) ? v - e0 : 0; }) : (() => 0);
-
-    // split buildings and parts; hide a building outline when it has parts inside it
-    const blds = [], parts = [];
-    for (const el of js.elements || []) {
-      const tags = el.tags || {};
-      for (const rg of ringsFromElement(el)) (tags['building:part'] && !tags.building ? parts : blds).push({ el, tags, rg });
-    }
-    const partOwner = new Map();
-    for (const b of blds) {
-      for (const pt of parts) if (!partOwner.has(pt) && pip(centroid(pt.rg.outer), b.rg.outer)) partOwner.set(pt, b);
-    }
-    const hasParts = new Set(partOwner.values());
+    const items = osmItems(js);
+    const mine = custom.map(c => ({ id: c.id, mine: true, el: { type: 'c', id: c.id }, rg: { outer: c.ll.map(p => toENU(p[0], p[1])), holes: [] },
+      tags: { building: 'yes', name: c.name, 'roof:shape': c.roof || 'flat', 'roof:angle': String(c.pitch || 10), 'roof:orientation': c.ridge || 'along' }, h: c.h }));
 
     const clip = enuPoints();
     const o = new ObjOut(objCfg.up);
-    const size = 2 * halfSize();
     let tr = null;
-    if (baseT > 0) tr = terrainSolid(o, clip, rel, baseT, size); // 0 = buildings only
-    let n = 0, hReal = 0, hLev = 0, hGuess = 0, rMap = 0, rGuess = 0, nParts = 0;
-    const preview = [];
-    for (const item of [...blds.filter(b => !hasParts.has(b)), ...parts]) {
-      const owner = partOwner.get(item);
-      if (item.tags['building:part'] && !owner && !item.tags.building) {} // stand-alone part: still draw
-      const typeTag = item.tags.building || (owner && owner.tags.building) || 'yes';
-      const hz = heightOf(Object.assign({ building: typeTag }, item.tags), defH, guess, facH);
+    if (baseT > 0) tr = terrainSolid(o, clip, rel, baseT, 2 * halfSize()); // 0 = buildings only
+    let n = 0, hReal = 0, hLev = 0, hGuess = 0, rMap = 0, rGuess = 0, nParts = 0, nMine = 0, nEdit = 0, nHidden = 0;
+    for (const item of [...items, ...mine]) {
+      const ov = item.mine ? {} : (ovr[item.id] || {});
+      if (ov.hide) { nHidden++; continue; }
+      let tags = item.tags;
+      if (ov.roof) {
+        tags = Object.assign({}, tags, { 'roof:shape': ov.roof, 'roof:angle': String(ov.pitch || 10), 'roof:orientation': ov.ridge || 'along' });
+        delete tags['roof:height']; delete tags['roof:levels'];
+      }
+      const typeTag = item.tags.building || (item.owner && item.owner.tags.building) || 'yes';
+      const hz = item.mine ? { h: item.h, z0: 0, src: 'mine' } : ov.h ? { h: ov.h, z0: 0, src: 'edited' } : heightOf(Object.assign({ building: typeTag }, tags), defH, guess, facH);
       const outerC = clipConvex(item.rg.outer, clip);
       if (outerC.length < 3 || Math.abs(area2(outerC)) < 0.5) continue;
       const holesC = item.rg.holes.map(h => clipConvex(h, clip)).filter(h => h.length >= 3);
-      const roof = roofFor(item.tags, item.rg.outer, holesC.length > 0, typeTag, guessRoof);
+      const roof = roofFor(tags, item.rg.outer, holesC.length > 0, typeTag, guessRoof && !item.mine && !ov.roof);
       const ground = elev ? Math.min(...outerC.map(rel)) : 0;
       const walls = hz.src === 'real' ? Math.max(hz.z0 + 1, hz.h - roof.R) : hz.h;
       const zb = hz.z0 > 0 ? ground + hz.z0 : ground - (elev ? 1 : 0);
-      if (solid(o, (item.tags['building:part'] && !item.tags.building ? 'part_' : 'building_') + item.el.type[0] + item.el.id, outerC, holesC, zb, ground + walls, roof)) {
-        n++; preview.push([outerC, holesC]);
-        hz.src === 'real' ? hReal++ : hz.src === 'levels' ? hLev++ : hGuess++;
-        if (roof.src === 'mapped') rMap++; else if (roof.src === 'guessed') rGuess++;
-        if (item.tags['building:part'] && !item.tags.building) nParts++;
+      const isPart = item.tags['building:part'] && !item.tags.building;
+      const name = item.mine ? 'my_' + (item.tags.name ? item.tags.name.replace(/[^\w-]+/g, '_') + '_' : '') + item.id : (isPart ? 'part_' : 'building_') + item.id;
+      if (solid(o, name, outerC, holesC, zb, ground + walls, roof)) {
+        n++;
+        if (item.mine) nMine++; else if (ov.h || ov.roof) nEdit++;
+        hz.src === 'real' ? hReal++ : hz.src === 'levels' ? hLev++ : hz.src === 'guess' ? hGuess++ : 0;
+        if (roof.src === 'mapped' && !item.mine && !ov.roof) rMap++; else if (roof.src === 'guessed') rGuess++;
+        if (isPart) nParts++;
       }
     }
-    if (!n) { objMsg('No buildings are mapped in OpenStreetMap inside this area. Try a bigger area or another place.', true); return; }
+    if (!n) { objMsg('No buildings inside this area. Draw your own with "Draw building", or try a bigger area.', true); return; }
     if (tr) terrainNote = elev ? `terrain ${Math.round(tr.zMin)} to +${Math.round(tr.zMax)} m around the centre` : 'flat base plate';
     else terrainNote = (elev ? 'buildings placed on real ground levels' : 'flat ground') + ', no base plate';
-
-    if (objLayer) map.removeLayer(objLayer);
-    objLayer = L.layerGroup(preview.map(([ou, ho]) => L.polygon([ou.map(toLL), ...ho.map(h => h.map(toLL))], { renderer: L.canvas(), color: '#1a1d22', weight: 1, fillColor: '#ff5a36', fillOpacity: 0.55, interactive: false }))).addTo(map);
+    showPreview(items);
 
     const head = [
       '# FZ Area 3D - building massing model',
-      '# Building data © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)' + (elev ? '; terrain: Terrain Tiles (Mapzen/AWS Open Data, SRTM and others)' : ''),
+      '# Building data © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)' + (elev ? '; terrain: Terrain Tiles (Mapzen/AWS Open Data, SRTM and others)' : '') + (nMine ? '; plus ' + nMine + ' buildings drawn by the user' : ''),
       `# Origin (0,0,0) = ground at lat ${st.lat.toFixed(6)}, lng ${st.lng.toFixed(6)}${elev ? ' (about ' + Math.round(e0) + ' m above sea level)' : ''}; units metres; ${objCfg.up === 'y' ? 'Y-up, X east, -Z north' : 'Z-up, X east, Y north'}`,
       `# Area: ${st.shape === 'circle' ? 'circle radius ' + st.r + ' m' : 'rectangle ' + st.w + ' x ' + st.l + ' m, rotated ' + st.rot + ' deg'}; ${n} buildings/parts; ${terrainNote}`
     ];
@@ -1274,7 +1437,7 @@ $('bObj').addEventListener('click', async () => {
     a.download = `FZ Area 3D OSM ${st.shape === 'circle' ? 'r' + st.r : st.w + 'x' + st.l}m ${st.lat.toFixed(4)}_${st.lng.toFixed(4)}.obj`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    objMsg(`Downloaded ${n} buildings${nParts ? ' (' + nParts + ' building parts)' : ''}, ${(blob.size / 1048576).toFixed(1)} MB. Heights: ${hReal} real, ${hLev} from floors, ${hGuess} guessed. Roofs: ${rMap} mapped, ${rGuess} guessed, rest flat. ${terrainNote[0].toUpperCase() + terrainNote.slice(1)}.`);
+    objMsg(`Downloaded ${n} buildings${nParts ? ' (' + nParts + ' parts)' : ''}${nMine ? ', ' + nMine + ' drawn by you' : ''}${nEdit ? ', ' + nEdit + ' edited' : ''}${nHidden ? ', ' + nHidden + ' left out' : ''} · ${(blob.size / 1048576).toFixed(1)} MB. Heights: ${hReal} real, ${hLev} from floors, ${hGuess} guessed. Roofs: ${rMap} mapped, ${rGuess} guessed. ${terrainNote[0].toUpperCase() + terrainNote.slice(1)}.`);
   } catch (e) {
     console.error(e);
     objMsg('Export failed. The free OpenStreetMap servers are busy right now (' + (e.message || 'error') + '). Try again in a few minutes, or use a smaller area.', true);
