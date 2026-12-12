@@ -848,17 +848,34 @@ function loadScript(src, globalName){
     document.head.appendChild(sc);
   });
 }
-async function overpass(query){
-  const eps = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Several public Overpass servers; they are often busy, so try each in turn and retry once
+async function overpass(query, onTry){
+  const eps = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
+  ];
   const errs = [];
-  for (const ep of eps) {
-    try {
-      const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.json();
-    } catch (e) { errs.push(ep.split('/')[2] + ': ' + (e.message || 'blocked')); }
+  for (let round = 0; round < 2; round++) {
+    if (round) { if (onTry) onTry('All map servers busy; trying again in 8 s…'); await new Promise(r => setTimeout(r, 8000)); }
+    for (const ep of eps) {
+      const host = ep.split('/')[2];
+      if (onTry) onTry('Downloading buildings from ' + host + '… (large areas can take 10–30 s)');
+      try {
+        const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+        const r = await fetch(ep, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
+        clearTimeout(t);
+        const txt = await r.text();
+        let js = null; try { js = JSON.parse(txt); } catch (e) {}
+        if (r.ok && js && !js.remark) return js;
+        if (r.ok && js && js.remark && (js.elements || []).length) return js;
+        const why = js && js.remark ? js.remark : (txt.match(/<(?:remark|strong)[^>]*>([^<]{3,160})/) || [])[1] || (r.ok ? 'unexpected reply' : 'HTTP ' + r.status);
+        errs.push(host + ': ' + why.replace(/\s+/g, ' ').trim().slice(0, 90));
+      } catch (e) { errs.push(host + ': ' + (e.name === 'AbortError' ? 'timed out' : (e.message || 'blocked'))); }
+    }
   }
-  throw new Error(errs.join(' · '));
+  throw new Error(errs.slice(-4).join(' · '));
 }
 // typical heights in metres when OpenStreetMap has no height or floor count
 const typeH = {
@@ -1182,8 +1199,7 @@ $('bObj').addEventListener('click', async () => {
     const defH = clampN($('objDefH').value, 2, 100, 6), guess = $('objGuess').checked, guessRoof = $('objRoofGuess').checked;
     const baseT = clampN($('objBase').value, 0, 50, 2), useTerrain = $('objTerrain').checked;
 
-    objMsg('Downloading buildings from OpenStreetMap… (large areas can take 10–30 s)');
-    const osmP = overpass(`[out:json][timeout:90];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb});way["building:part"](${bb});relation["building:part"]["type"="multipolygon"](${bb}););out geom;`);
+    const osmP = overpass(`[out:json][timeout:60];(way["building"](${bb});relation["building"]["type"="multipolygon"](${bb});way["building:part"](${bb});relation["building:part"]["type"="multipolygon"](${bb}););out geom;`, objMsg);
     let elev = null, terrainNote = 'flat ground';
     if (useTerrain) {
       try { elev = await loadTerrain(box); } catch (e) { console.warn(e); terrainNote = 'terrain unavailable (' + e.message + '), used flat ground'; }
@@ -1256,7 +1272,7 @@ $('bObj').addEventListener('click', async () => {
     objMsg(`Downloaded ${n} buildings${nParts ? ' (' + nParts + ' building parts)' : ''}, ${(blob.size / 1048576).toFixed(1)} MB. Heights: ${hReal} real, ${hLev} from floors, ${hGuess} guessed. Roofs: ${rMap} mapped, ${rGuess} guessed, rest flat. ${terrainNote[0].toUpperCase() + terrainNote.slice(1)}.`);
   } catch (e) {
     console.error(e);
-    objMsg('Export failed (' + (e.message || 'error') + '). The OpenStreetMap server may be busy; try again in a minute or with a smaller area.', true);
+    objMsg('Export failed. The free OpenStreetMap servers are busy right now (' + (e.message || 'error') + '). Try again in a few minutes, or use a smaller area.', true);
   } finally { btn.disabled = false; }
 });
 
