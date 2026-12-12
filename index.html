@@ -186,6 +186,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-of
         <button class="btn" id="bMeasure" aria-pressed="false">Measure</button>
         <button class="btn" id="bShot">Screenshot</button>
       </div>
+      <p class="hint" id="navHint">Drag: rotate · Right-drag or Shift-drag: move · Wheel: zoom. On phone: 1 finger rotate · 2 fingers move, pinch zoom, twist turn.</p>
       <p class="hint" id="toolHint"></p>
       <div id="status3d" class="hint" role="status" aria-live="polite"></div>
     </div>
@@ -581,6 +582,7 @@ function initViewer(){
   clipOK = C.ClippingPolygonCollection.isSupported(scene);
   const handler = new C.ScreenSpaceEventHandler(scene.canvas);
   handler.setInputAction(onPick3D, C.ScreenSpaceEventType.LEFT_CLICK);
+  initCamControls();
 }
 
 async function loadTiles(){
@@ -636,14 +638,90 @@ function applyArea3D(){
   if (!clipOK && st.out === 'cut') setStatus('This browser has no WebGL 2, so the cut-out cannot be applied. Outline shown instead.', true);
   rr();
 }
+// ---------- 3D camera: orbit around the area (own controls, predictable on mouse and touch) ----------
+const cam = { t: null, h: 0, p: -0.66, r: 1000 };
+let camAnim = 0;
+function applyCam(){
+  if (!viewer || !cam.t) return;
+  cam.p = Math.max(-Math.PI / 2 + 0.01, Math.min(-0.03, cam.p));
+  cam.r = Math.max(20, Math.min(30000, cam.r));
+  viewer.camera.lookAt(cam.t, new C.HeadingPitchRange(cam.h, cam.p, cam.r));
+  viewer.camera.lookAtTransform(C.Matrix4.IDENTITY);
+  rr();
+}
 function fly(top){
   if (!viewer || st.lat == null) return;
-  const c = C.Cartesian3.fromDegrees(st.lng, st.lat, st.ground);
   const s = halfSize();
-  const off = top
-    ? new C.HeadingPitchRange(st.shape === 'rect' ? -st.rot * Math.PI / 180 : 0, -Math.PI / 2 + 0.001, s * 3.2)
-    : new C.HeadingPitchRange(C.Math.toRadians(20), C.Math.toRadians(-38), s * 2.7);
-  viewer.camera.flyToBoundingSphere(new C.BoundingSphere(c, s), { offset: off, duration: 2 });
+  const to = {
+    t: C.Cartesian3.fromDegrees(st.lng, st.lat, st.ground),
+    h: top ? (st.shape === 'rect' ? st.rot * Math.PI / 180 : 0) : C.Math.toRadians(20),
+    p: top ? -Math.PI / 2 + 0.01 : C.Math.toRadians(-38),
+    r: top ? s * 3.2 : s * 2.7
+  };
+  if (!cam.t) { Object.assign(cam, to); applyCam(); return; }
+  const from = { t: C.Cartesian3.clone(cam.t), h: cam.h, p: cam.p, r: cam.r };
+  let dh = to.h - from.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  const t0 = performance.now(), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1200, id = ++camAnim;
+  const step = now => {
+    if (id !== camAnim) return;
+    const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    cam.t = C.Cartesian3.lerp(from.t, to.t, e, new C.Cartesian3());
+    cam.h = from.h + dh * e; cam.p = from.p + (to.p - from.p) * e;
+    cam.r = Math.exp(Math.log(from.r) + (Math.log(to.r) - Math.log(from.r)) * e);
+    applyCam();
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function panBy(dx, dy){
+  const cv = scene.canvas, fov = viewer.camera.frustum.fovy || 1;
+  const mpp = 2 * cam.r * Math.tan(fov / 2) / cv.clientHeight; // metres per pixel at the target
+  const enu = C.Transforms.eastNorthUpToFixedFrame(cam.t);
+  const right = [Math.cos(cam.h), -Math.sin(cam.h)], fwd = [Math.sin(cam.h), Math.cos(cam.h)];
+  const ex = (-dx * right[0] + dy * fwd[0]) * mpp, ny = (-dx * right[1] + dy * fwd[1]) * mpp;
+  cam.t = C.Matrix4.multiplyByPoint(enu, new C.Cartesian3(ex, ny, 0), new C.Cartesian3());
+}
+function initCamControls(){
+  scene.screenSpaceCameraController.enableInputs = false;
+  const cv = scene.canvas;
+  cv.style.touchAction = 'none';
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  const ptrs = new Map();
+  let last = null; // previous two-finger state
+  cv.addEventListener('pointerdown', e => {
+    camAnim++; cv.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.pointerType === 'mouse' && (e.button === 1 || e.button === 2 || e.shiftKey) });
+    last = null;
+  });
+  const end = e => { ptrs.delete(e.pointerId); last = null; };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  cv.addEventListener('pointermove', e => {
+    const pt = ptrs.get(e.pointerId); if (!pt || !cam.t) return;
+    const dx = e.clientX - pt.x, dy = e.clientY - pt.y;
+    pt.x = e.clientX; pt.y = e.clientY;
+    if (ptrs.size === 1) {
+      if (pt.pan) panBy(dx, dy);
+      else { cam.h -= dx * 0.006; cam.p -= dy * 0.005; }
+      applyCam();
+    } else if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      const now = { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x) };
+      if (last) {
+        if (now.d > 0 && last.d > 0) cam.r *= last.d / now.d;          // pinch = zoom
+        let da = now.ang - last.ang; da = Math.atan2(Math.sin(da), Math.cos(da));
+        cam.h -= da;                                                    // twist = turn
+        panBy(now.mx - last.mx, now.my - last.my);                      // two-finger drag = move
+        applyCam();
+      }
+      last = now;
+    }
+  });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault(); camAnim++;
+    if (!cam.t) return;
+    cam.r *= Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.004);
+    applyCam();
+  }, { passive: false });
 }
 async function sampleGround(){
   try {
